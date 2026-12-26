@@ -206,7 +206,7 @@ class SettingsManager(private val context: Context) {
     }.distinctUntilChanged()
 
     val epgModeFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[EPG_MODE] ?: false
+        preferences[EPG_MODE] ?: Playlist.listFromJson(preferences[PLAYLISTS]).any { it.enabled && it.epgUrl.isNotBlank() }
     }.distinctUntilChanged()
 
     val channelGridFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->

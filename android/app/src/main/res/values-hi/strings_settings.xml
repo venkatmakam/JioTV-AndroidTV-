@@ -417,6 +417,9 @@
     <string name="playlist_kind_m3u">M3U लिंक</string>
     <string name="playlist_kind_xtream">Xtream लॉगिन</string>
     <string name="playlist_link">M3U लिंक</string>
+    <string name="playlist_epg_link">EPG लिंक (वैकल्पिक)</string>
+    <string name="playlist_epg_hint">खाली छोड़ने पर प्लेलिस्ट डोमेन + /epg.xml.gz इस्तेमाल होगा</string>
+    <string name="playlist_epg_default_hint">खाली रहने पर %1$s इस्तेमाल होगा</string>
     <string name="playlist_server">सर्वर (जैसे http://server.example:8080)</string>
     <string name="playlist_user">यूज़रनेम</string>
     <string name="playlist_pass">पासवर्ड</string>
@@ -431,6 +434,7 @@
     <string name="playlist_problem_link">http:// या https:// से शुरू होने वाला पूरा लिंक लिखें।</string>
     <string name="playlist_problem_server">सर्वर का पता लिखें, जैसे http://server.example:8080।</string>
     <string name="playlist_problem_login">यूज़रनेम और पासवर्ड लिखें।</string>
+    <string name="playlist_problem_epg_link">http:// या https:// से शुरू होने वाला पूरा EPG लिंक लिखें, या खाली छोड़ें।</string>
     <string name="playlist_web_title">फ़ोन या PC से जोड़ें</string>
     <string name="playlist_web_step1">1. उसी Wi-Fi पर फ़ोन या कंप्यूटर में खोलें:</string>
     <string name="playlist_web_step2">2. प्लेलिस्ट भरें और यह कोड डालें:</string>

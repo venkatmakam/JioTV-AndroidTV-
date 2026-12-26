@@ -111,4 +111,28 @@ class CustomPlaylistTest {
         val e = CustomPlaylist.xtreamEntry("http://h", "me", "p?s/w rd", "ts", "55", "N", "", "", "G", 0)
         assertTrue(e.trim().endsWith("http://h/live/me/p%3Fs%2Fw%20rd/55.ts"))
     }
+
+    @Test fun numberedPreservesTvgIdAsEpgId() {
+        val list = CustomPlaylist.numbered(a, parse())
+        assertEquals("144", list[0].epgId)
+        assertEquals("", list[1].epgId)
+        assertTrue(list[0].id != "144")
+    }
+
+    @Test fun resolvedEpgUrlUsesProvidedUrlOrAppendsEpgXmlGzToDomain() {
+        val withExplicit = Playlist(id = "p1", name = "A", url = "https://m3u.example/list/live.m3u?k=1", epgUrl = " https://guide.example/my.xml ")
+        assertEquals("https://guide.example/my.xml", withExplicit.resolvedEpgUrl())
+        assertNull(Playlist.problem(withExplicit))
+
+        val blankM3u = Playlist(id = "p2", name = "B", url = "http://iptv.example:8080/playlists/all.m3u8?token=abc", epgUrl = "   ")
+        assertEquals("http://iptv.example:8080/epg.xml.gz", blankM3u.resolvedEpgUrl())
+        assertNull(Playlist.problem(blankM3u))
+
+        val blankXtream = Playlist(id = "p3", name = "C", kind = Playlist.XTREAM, server = "panel.example:9090/", user = "u", pass = "p")
+        assertEquals("http://panel.example:9090/epg.xml.gz", blankXtream.resolvedEpgUrl())
+        assertNull(Playlist.problem(blankXtream))
+
+        val badEpg = Playlist(id = "p4", name = "D", url = "https://m3u.example/list.m3u", epgUrl = "not-a-url")
+        assertEquals(Playlist.Problem.EPG_LINK, Playlist.problem(badEpg))
+    }
 }

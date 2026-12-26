@@ -91,6 +91,18 @@ object CustomPlaylist {
         val keep = all.mapTo(HashSet()) { fileName(it) }
         context.filesDir.listFiles { f -> (f.name.startsWith(FILE_PREFIX) || f.name.startsWith("custom_playlist")) && f.name !in keep }
             ?.forEach { it.delete() }
+        val keepIds = all.mapTo(HashSet()) { it.id }
+        val epgDir = context.getExternalFilesDir(null) ?: context.cacheDir
+        epgDir.listFiles { f ->
+            f.name.startsWith(EpgRepository.PLAYLIST_EPG_PREFIX)
+        }?.forEach { f ->
+            val rest = f.name.removePrefix(EpgRepository.PLAYLIST_EPG_PREFIX)
+            val id = rest.substringBefore('.')
+            if (id.isNotEmpty() && id !in keepIds) {
+                PlaylistEpgStore.delete(epgDir, id)
+                f.delete()
+            }
+        }
         val loaded = coroutineScope {
             all.filter { it.enabled }.map { p -> async { p to loadOne(context, p, network, p.id in force, quick) } }.awaitAll()
         }
@@ -228,6 +240,7 @@ object CustomPlaylist {
             language = zc.language,
             source = p.id,
             dialNumber = zc.stbNumber,
+            epgId = zc.epgId,
         )
     }
 
@@ -250,6 +263,7 @@ object CustomPlaylist {
                 id = n.toString(), channelNumber = n,
                 group = groupKey(p.id, zc.group.ifBlank { p.name }),
                 stbNumber = if (useChno) zc.stbNumber else i + 1,
+                epgId = zc.epgId.ifBlank { zc.id },
             )
         }
     }

@@ -143,4 +143,7 @@
     <string name="player_hint_channels">चैनल</string>
     <string name="player_hint_close">बंद करें</string>
     <string name="player_panel_fav_note">नंबर आपके अपने क्रम में हैं</string>
+    <string name="player_schedule_no_info">जानकारी नहीं</string>
+    <string name="player_hint_programme">प्रोग्राम</string>
+    <string name="player_hint_schedule">शेड्यूल</string>
 </resources>

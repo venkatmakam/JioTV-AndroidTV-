@@ -417,6 +417,9 @@
     <string name="playlist_kind_m3u">M3U link</string>
     <string name="playlist_kind_xtream">Xtream login</string>
     <string name="playlist_link">M3U link</string>
+    <string name="playlist_epg_link">EPG link (optional)</string>
+    <string name="playlist_epg_hint">Leave blank to use the playlist domain + /epg.xml.gz</string>
+    <string name="playlist_epg_default_hint">Blank uses %1$s</string>
     <string name="playlist_server">Server (like http://server.example:8080)</string>
     <string name="playlist_user">Username</string>
     <string name="playlist_pass">Password</string>
@@ -431,6 +434,7 @@
     <string name="playlist_problem_link">Enter a full link starting with http:// or https://.</string>
     <string name="playlist_problem_server">Enter the server address, like http://server.example:8080.</string>
     <string name="playlist_problem_login">Enter the username and password.</string>
+    <string name="playlist_problem_epg_link">Enter a full EPG link starting with http:// or https://, or leave it blank.</string>
     <string name="playlist_web_title">Add from phone or PC</string>
     <string name="playlist_web_step1">1. On a phone or computer on the same Wi-Fi, open:</string>
     <string name="playlist_web_step2">2. Fill in the playlist and enter this code:</string>

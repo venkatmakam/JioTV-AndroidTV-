@@ -31,6 +31,8 @@ data class ZeeChannel(
     val stbNumber: Int = 0,
     /** Kodi's `inputstream.adaptive.license_type` ("clearkey", "com.widevine.alpha", …), "" when not given. */
     val licenseType: String = "",
+    /** Original `tvg-id` from the playlist, kept after [CustomPlaylist.numbered] replaces [id]. */
+    val epgId: String = "",
 )
 
 object ZeeRepository {

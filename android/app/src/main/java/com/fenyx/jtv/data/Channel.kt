@@ -31,6 +31,8 @@ data class Channel(
     val source: String = "",
     /** Number shown and dialled for an own-playlist channel (its tvg-chno, else position); 0 = [channelNumber]. */
     val dialNumber: Int = 0,
+    /** Original `tvg-id` from an own playlist, used to match programmes in XMLTV EPG files. */
+    val epgId: String = "",
 )
 
 /** The number the user sees and dials: a playlist's own number, else Jio's channel number. */

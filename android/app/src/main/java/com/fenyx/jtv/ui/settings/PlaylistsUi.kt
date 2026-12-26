@@ -74,6 +74,7 @@ internal fun PlaylistDialog(
     var user by remember { mutableStateOf(initial?.user.orEmpty()) }
     var pass by remember { mutableStateOf(initial?.pass.orEmpty()) }
     var format by remember { mutableStateOf(initial?.format ?: "ts") }
+    var epgUrl by remember { mutableStateOf(initial?.epgUrl.orEmpty()) }
     var problem by remember { mutableStateOf<Playlist.Problem?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -86,6 +87,7 @@ internal fun PlaylistDialog(
         user = if (kind == Playlist.XTREAM) user.trim() else "",
         pass = if (kind == Playlist.XTREAM) pass else "",
         format = format, enabled = enabled,
+        epgUrl = epgUrl.trim(),
     )
 
     if (confirmRemove && onRemove != null) {
@@ -121,6 +123,21 @@ internal fun PlaylistDialog(
                 format, { format = it },
             )
         }
+        PlField(stringResource(R.string.playlist_epg_link), epgUrl, { epgUrl = it })
+        val defaultEpg = remember(kind, url, server) {
+            val raw = if (kind == Playlist.M3U) url else server.trim().takeIf { it.isNotBlank() }?.let(Playlist::normalizeServer).orEmpty()
+            Playlist.defaultEpgUrlFor(raw)
+        }
+        Text(
+            text = if (epgUrl.isBlank() && defaultEpg.isNotBlank()) {
+                stringResource(R.string.playlist_epg_default_hint, defaultEpg)
+            } else {
+                stringResource(R.string.playlist_epg_hint)
+            },
+            style = textStyle(13.sp),
+            color = c.t3,
+            modifier = Modifier.padding(top = 4.dp),
+        )
         problem?.let {
             Spacer(Modifier.height(10.dp))
             Text(stringResource(problemText(it)), style = textStyle(15.sp, FontWeight.SemiBold), color = c.error)
@@ -154,6 +171,7 @@ private fun problemText(p: Playlist.Problem) = when (p) {
     Playlist.Problem.LINK -> R.string.playlist_problem_link
     Playlist.Problem.SERVER -> R.string.playlist_problem_server
     Playlist.Problem.LOGIN -> R.string.playlist_problem_login
+    Playlist.Problem.EPG_LINK -> R.string.playlist_problem_epg_link
 }
 
 @Composable

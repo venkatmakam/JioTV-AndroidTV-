@@ -153,4 +153,7 @@
     <string name="player_hint_channels">channels</string>
     <string name="player_hint_close">close</string>
     <string name="player_panel_fav_note">Numbers follow your own order</string>
+    <string name="player_schedule_no_info">No information</string>
+    <string name="player_hint_programme">programme</string>
+    <string name="player_hint_schedule">schedule</string>
 </resources>

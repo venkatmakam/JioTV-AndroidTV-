@@ -23,6 +23,8 @@ data class Playlist(
     val block: Int = 0,
     /** How its channel ids are numbered: 1 = the old 50000-99999 blocks (saved ids not moved yet), [IDS_CURRENT] = now. */
     val ids: Int = IDS_CURRENT,
+    /** Optional XMLTV EPG guide link; blank falls back to the playlist domain + `/epg.xml.gz`. */
+    val epgUrl: String = "",
 ) {
     val isXtream get() = kind == XTREAM
 
@@ -31,6 +33,16 @@ data class Playlist(
         if (server.isBlank() || user.isBlank() || pass.isBlank()) ""
         else "${normalizeServer(server)}/get.php?username=${enc(user)}&password=${enc(pass)}&type=m3u_plus&output=${if (format == "m3u8") "m3u8" else "ts"}"
     } else url.trim()
+
+    /** Default EPG link derived from the playlist domain (scheme + host + optional port) + `/epg.xml.gz`. */
+    fun defaultEpgUrl(): String {
+        val raw = if (isXtream) server.trim().takeIf { it.isNotBlank() }?.let(::normalizeServer) ?: ""
+                  else url.trim()
+        return defaultEpgUrlFor(raw)
+    }
+
+    /** The EPG link to download: the user's [epgUrl] if provided, else [defaultEpgUrl]. */
+    fun resolvedEpgUrl(): String = epgUrl.trim().ifBlank { defaultEpgUrl() }
 
     /** First channel number of this playlist's block (see [CustomPlaylist]). */
     val firstNumber get() = CustomPlaylist.FIRST + block * CustomPlaylist.BLOCK
@@ -70,6 +82,7 @@ data class Playlist(
         .put("id", id).put("name", name).put("kind", kind).put("url", url)
         .put("server", server).put("user", user).put("pass", if (withPassword) pass else "")
         .put("format", format).put("enabled", enabled).put("block", block).put("ids", ids)
+        .put("epgUrl", epgUrl)
 
     companion object {
         const val M3U = "m3u"
@@ -94,6 +107,7 @@ data class Playlist(
                 enabled = o.optBoolean("enabled", true),
                 block = o.optInt("block", 0).coerceIn(0, MAX - 1),
                 ids = o.optInt("ids", 1),
+                epgUrl = o.optString("epgUrl"),
             )
         }
 
@@ -116,12 +130,27 @@ data class Playlist(
             return if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "http://$t"
         }
 
+        /** "http://host:port/path/list.m3u?x=1" → "http://host:port/epg.xml.gz", or "" if invalid. */
+        fun defaultEpgUrlFor(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isBlank()) return ""
+            return runCatching {
+                val uri = java.net.URI(trimmed)
+                val scheme = uri.scheme?.lowercase()
+                val authority = uri.rawAuthority
+                if ((scheme == "http" || scheme == "https") && !authority.isNullOrBlank()) {
+                    "$scheme://$authority/epg.xml.gz"
+                } else ""
+            }.getOrDefault("")
+        }
+
         /** Null when [p] can be saved, else what is wrong (for the TV dialog and the phone page). */
         fun problem(p: Playlist): Problem? = when {
             p.name.isBlank() -> Problem.NAME
             p.isXtream && (p.server.isBlank() || !validUrl(normalizeServer(p.server))) -> Problem.SERVER
             p.isXtream && (p.user.isBlank() || p.pass.isBlank()) -> Problem.LOGIN
             !p.isXtream && !validUrl(p.url.trim()) -> Problem.LINK
+            p.epgUrl.isNotBlank() && !validUrl(p.epgUrl.trim()) -> Problem.EPG_LINK
             else -> null
         }
 
@@ -132,7 +161,7 @@ data class Playlist(
         private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
     }
 
-    enum class Problem { NAME, LINK, SERVER, LOGIN }
+    enum class Problem { NAME, LINK, SERVER, LOGIN, EPG_LINK }
 }
 
 /**

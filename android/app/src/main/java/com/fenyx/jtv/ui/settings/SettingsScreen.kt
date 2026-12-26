@@ -327,11 +327,12 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         if (showRemote) add(SRow.Item("remote", stringResource(R.string.settings_remote), value = remoteProfileLabel(remoteMap),
             description = stringResource(R.string.settings_remote_desc)) { remoteScreen = true })
 
-        if (jioEnabled) add(SRow.Section(stringResource(R.string.settings_section_guide)))
-        if (jioEnabled) add(SRow.Item("epg", stringResource(R.string.settings_section_guide), value = onOff(epgMode),
+        val showGuide = jioEnabled || playlists.isNotEmpty()
+        if (showGuide) add(SRow.Section(stringResource(R.string.settings_section_guide)))
+        if (showGuide) add(SRow.Item("epg", stringResource(R.string.settings_section_guide), value = onOff(epgMode),
             description = stringResource(R.string.settings_guide_desc)) { scope.launch { settingsManager.setEpgMode(!epgMode) } })
         if (jioEnabled) add(SRow.Item("epgUrl", stringResource(R.string.settings_guide_source), value = stringResource(R.string.settings_change), description = epgUrl) { sheet = Sheet.EpgUrl })
-        if (jioEnabled) add(SRow.Item("epgRefresh", stringResource(R.string.settings_guide_update), value = stringResource(when (epgSyncStatus) {
+        if (showGuide) add(SRow.Item("epgRefresh", stringResource(R.string.settings_guide_update), value = stringResource(when (epgSyncStatus) {
             EpgSyncStatus.IDLE -> R.string.settings_guide_status_idle
             EpgSyncStatus.DOWNLOADING -> R.string.settings_guide_status_downloading
             EpgSyncStatus.EXTRACTING -> R.string.settings_guide_status_extracting

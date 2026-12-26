@@ -212,8 +212,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (prev == null) return@collect
                     // New or re-pointed playlists download now; the rest use their saved copy.
                     val force = now.filter { p -> prev.none { it.id == p.id && it.sourceUrl() == p.sourceUrl() } }.mapTo(HashSet()) { it.id }
+                    val forceEpg = now.filter { p ->
+                        p.enabled && prev.none { it.id == p.id && it.enabled && it.resolvedEpgUrl() == p.resolvedEpgUrl() }
+                    }.mapTo(HashSet()) { it.id }
+                    // Clear stale guide entries for removed, disabled, or re-pointed playlists.
+                    val stalePlaylists = prev.filter { old ->
+                        now.none { it.id == old.id && it.enabled && it.resolvedEpgUrl() == old.resolvedEpgUrl() }
+                    }
+                    if (stalePlaylists.isNotEmpty()) {
+                        val staleIds = stalePlaylists.mapTo(HashSet()) { it.id }
+                        staleIds.forEach { loadedPlaylistEpgUrls.remove(it) }
+                        _playlistEpgBounds.value = _playlistEpgBounds.value.filterKeys { it !in staleIds }
+                        loadedEpgBuckets.removeIf { key -> stalePlaylists.any { it.ownsChannelId(key.substringBefore(':')) } }
+                        val cur = _epgData.value
+                        val pruned = cur.filterKeys { chId -> stalePlaylists.none { it.ownsChannelId(chId) } }
+                        if (pruned.size != cur.size) _epgData.value = pruned
+                    }
                     reloadSources(force)
+                    if (forceEpg.isNotEmpty() && settingsManager.epgModeFlow.first()) {
+                        fetchCustomPlaylistsEpg(forceRefreshIds = forceEpg)
+                    }
                 }
+        }
+        // Load own-playlist XMLTV guides automatically once EPG mode is on and their channels are loaded.
+        viewModelScope.launch {
+            combine(
+                settingsManager.epgModeFlow.distinctUntilChanged(),
+                _allChannels,
+            ) { on, chs ->
+                on to chs.asSequence().filter { it.source.isNotEmpty() }.map { it.source }.toSet()
+            }.distinctUntilChanged().collect { (on, sources) ->
+                if (on && sources.isNotEmpty()) {
+                    fetchCustomPlaylistsEpg(forceRefreshIds = emptySet(), onlyIds = sources)
+                }
+            }
         }
         // Settings → Reload playlists: saved copies older than this download again, at start and on this
         // interval while the app stays open (links with tokens that expire after hours, #71).
@@ -494,20 +526,123 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Playlist id -> resolved EPG URL already loaded in this session (avoids re-parsing on unrelated emissions). */
+    private val loadedPlaylistEpgUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val inFlightPlaylistEpg = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** Playlist id -> earliest start / latest stop stored in its SQLite EPG index. */
+    private val _playlistEpgBounds = MutableStateFlow<Map<String, com.fenyx.jtv.data.EpgBounds>>(emptyMap())
+    val playlistEpgBounds: StateFlow<Map<String, com.fenyx.jtv.data.EpgBounds>> = _playlistEpgBounds.asStateFlow()
+    /** Loaded 6-hour SQLite buckets per channel (`"channelId:bucket"`) so scrolling back/forth doesn't re-query. */
+    private val loadedEpgBuckets = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val epgBucketMs = 6 * 60 * 60 * 1000L
+
     fun fetchEpg(forceRefresh: Boolean = false) {
         viewModelScope.launch {
-            if (!settingsManager.jioEnabledFlow.first()) return@launch // the guide file is Jio's
-            val url = settingsManager.epgUrlFlow.first()
-            val data = epgRepository.getEpgData(url, forceRefresh)
-            
-            // Merge with existing native EPG data so we don't wipe it out
-            val newData = data.toMutableMap()
-            _epgData.value.forEach { (channelId, programs) ->
-                if (!newData.containsKey(channelId)) {
-                    newData[channelId] = programs
+            if (settingsManager.jioEnabledFlow.first()) {
+                val url = settingsManager.epgUrlFlow.first()
+                val data = epgRepository.getEpgData(url, forceRefresh)
+
+                // Merge with existing native/playlist EPG data so we don't wipe it out
+                val newData = data.toMutableMap()
+                _epgData.value.forEach { (channelId, programs) ->
+                    if (!newData.containsKey(channelId)) {
+                        newData[channelId] = programs
+                    }
+                }
+                _epgData.value = newData
+            }
+            val playlists = settingsManager.playlistsFlow.first().filter { it.enabled && it.resolvedEpgUrl().isNotBlank() }
+            val forceIds = if (forceRefresh) playlists.mapTo(HashSet()) { it.id } else emptySet()
+            fetchCustomPlaylistsEpg(forceRefreshIds = forceIds)
+        }
+    }
+
+    private suspend fun fetchCustomPlaylistsEpg(
+        forceRefreshIds: Set<String>,
+        onlyIds: Set<String>? = null,
+    ) {
+        val playlists = settingsManager.playlistsFlow.first().filter { it.enabled }
+        val bySource = _allChannels.value.filter { it.source.isNotEmpty() }.groupBy { it.source }
+        val now = System.currentTimeMillis()
+        val initFrom = now - 6 * 60 * 60 * 1000L
+        val initTo = now + 24 * 60 * 60 * 1000L
+        for (p in playlists) {
+            if (onlyIds != null && p.id !in onlyIds) continue
+            val epgUrl = p.resolvedEpgUrl()
+            if (epgUrl.isBlank()) continue
+            val chs = bySource[p.id].orEmpty()
+            if (chs.isEmpty()) continue
+            val force = p.id in forceRefreshIds
+            if (!force && loadedPlaylistEpgUrls[p.id] == epgUrl) continue
+            if (!inFlightPlaylistEpg.add(p.id)) continue
+            try {
+                val bounds = epgRepository.syncPlaylistEpg(p.id, epgUrl, chs, forceRefresh = force)
+                val failed = epgRepository.syncStatus.value == com.fenyx.jtv.data.EpgSyncStatus.ERROR
+                if (!failed) {
+                    loadedPlaylistEpgUrls[p.id] = epgUrl
+                    if (bounds != null) _playlistEpgBounds.value = _playlistEpgBounds.value + (p.id to bounds)
+                    // Clear bucket markers for this playlist when freshly indexed.
+                    loadedEpgBuckets.removeIf { key -> p.ownsChannelId(key.substringBefore(':')) }
+                    val data = epgRepository.queryPlaylistEpgWindow(p.id, null, initFrom, initTo)
+                    val cur = _epgData.value.filterKeys { !p.ownsChannelId(it) }
+                    _epgData.value = if (data.isNotEmpty()) cur + data else cur
+                    val firstB = Math.floorDiv(initFrom, epgBucketMs)
+                    val lastB = Math.floorDiv(initTo - 1L, epgBucketMs)
+                    for (ch in chs) for (b in firstB..lastB) loadedEpgBuckets.add("${ch.id}:$b")
+                }
+            } finally {
+                inFlightPlaylistEpg.remove(p.id)
+            }
+        }
+    }
+
+    /**
+     * Loads any missing 6-hour slices for custom-playlist channels overlapping `[fromMs, toMs]`
+     * straight from SQLite (`PlaylistEpgStore`), merging cleanly into [_epgData]. Safe to call on
+     * every scroll change (already-loaded buckets are skipped in O(1)).
+     */
+    fun fetchPlaylistEpgWindowIfMissing(channels: List<Channel>, fromMs: Long, toMs: Long) {
+        if (channels.isEmpty() || toMs <= fromMs) return
+        val firstB = Math.floorDiv(fromMs, epgBucketMs)
+        val lastB = Math.floorDiv(toMs - 1L, epgBucketMs)
+        val missingBySource = HashMap<String, MutableList<String>>()
+        val toMark = ArrayList<String>()
+        for (ch in channels) {
+            if (ch.source.isEmpty()) continue
+            var needs = false
+            for (b in firstB..lastB) {
+                val key = "${ch.id}:$b"
+                if (loadedEpgBuckets.add(key)) {
+                    needs = true
+                    toMark.add(key)
                 }
             }
-            _epgData.value = newData
+            if (needs) missingBySource.getOrPut(ch.source) { mutableListOf() }.add(ch.id)
+        }
+        if (missingBySource.isEmpty()) return
+        val queryFrom = firstB * epgBucketMs
+        val queryTo = (lastB + 1L) * epgBucketMs
+        viewModelScope.launch {
+            var anyAdded = false
+            val cur = _epgData.value.toMutableMap()
+            for ((sourceId, chIds) in missingBySource) {
+                val data = epgRepository.queryPlaylistEpgWindow(sourceId, chIds, queryFrom, queryTo)
+                for ((chId, progs) in data) {
+                    if (progs.isEmpty()) continue
+                    val existing = cur[chId]
+                    val merged = if (existing.isNullOrEmpty()) {
+                        progs
+                    } else {
+                        val byStart = HashMap<Long, com.fenyx.jtv.data.EpgProgram>(existing.size + progs.size)
+                        existing.forEach { byStart[it.startMs] = it }
+                        progs.forEach { byStart[it.startMs] = it }
+                        byStart.values.sortedBy { it.startMs }
+                    }
+                    cur[chId] = merged
+                    anyAdded = true
+                }
+            }
+            if (anyAdded) _epgData.value = cur
         }
     }
 
@@ -539,6 +674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun fetchNativeEpgIfMissing(channelId: String) {
+        if (com.fenyx.jtv.data.CustomPlaylist.isCustom(channelId)) return // own playlists use XMLTV, not Jio's API
         val currentData = _epgData.value[channelId]
         // Only earlier catch-up days loaded (no programme reaching now) still counts as missing.
         val nowMs = System.currentTimeMillis()

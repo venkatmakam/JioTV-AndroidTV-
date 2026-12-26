@@ -157,24 +157,36 @@ fun GuideScreen(
     // ── Categories ──
     var category by rememberSaveable { mutableStateOf(MainViewModel.GROUP_ALL) }
     val catPrefs by viewModel.categoryPrefs.collectAsState()
-    val categories = remember(groups, favoriteOrder.isEmpty(), catPrefs) {
+    val categories = remember(groups, favoriteOrder.isEmpty(), catPrefs, allChannels) {
         buildList {
             add(MainViewModel.GROUP_ALL)
             // Only the channels Jio lets you replay (about 6 in 10), so they're easy to find.
-            add(GROUP_REPLAY)
+            if (allChannels.any { it.isCatchup }) add(GROUP_REPLAY)
             if (favoriteOrder.isNotEmpty()) add(MainViewModel.GROUP_FAVORITES)
-            // The guide is Jio's: own-playlist categories have nothing to show here.
-            addAll(groups.filterNot { com.fenyx.jtv.data.CustomPlaylist.isPlaylistGroup(it) })
+            addAll(groups)
         }.let { catPrefs.arrange(it, MainViewModel.GROUP_ALL) }
     }
     LaunchedEffect(categories) { if (category !in categories) category = MainViewModel.GROUP_ALL }
     val channels = remember(category, allChannels, favoriteOrder) {
         if (category == GROUP_REPLAY) viewModel.getChannelsByGroup(MainViewModel.GROUP_ALL).filter { it.isCatchup }.distinctBy { it.id }
-        else viewModel.getChannelsByGroup(category).filter { it.source.isEmpty() }.distinctBy { it.id }
+        else viewModel.getChannelsByGroup(category).distinctBy { it.id }
     }
     val playGroup = category.takeIf { it != MainViewModel.GROUP_ALL && it != GROUP_REPLAY }
     val indexOf = { id: String -> com.fenyx.jtv.ui.main.playIndex(id, playGroup, channels, allChannels) }
-    val maxBack = remember(channels) { if (channels.any { it.isCatchup }) Catchup.WINDOW_MS else MAX_BACK }
+    val playlistEpgBounds by viewModel.playlistEpgBounds.collectAsState()
+    val maxBack = remember(channels, playlistEpgBounds, now) {
+        val jioBack = if (channels.any { it.isCatchup }) Catchup.WINDOW_MS else MAX_BACK
+        val customMin = channels.asSequence().filter { it.source.isNotEmpty() }
+            .mapNotNull { playlistEpgBounds[it.source]?.minStartMs }.minOrNull()
+        val customBack = customMin?.let { (now - it).coerceIn(0L, Catchup.WINDOW_MS) } ?: 0L
+        maxOf(jioBack, customBack)
+    }
+    val maxAhead = remember(channels, playlistEpgBounds, now) {
+        val customMax = channels.asSequence().filter { it.source.isNotEmpty() }
+            .mapNotNull { playlistEpgBounds[it.source]?.maxStopMs }.maxOrNull()
+        val customAhead = customMax?.let { (it - now).coerceAtLeast(MAX_AHEAD) } ?: MAX_AHEAD
+        maxOf(MAX_AHEAD, customAhead)
+    }
     // "Replay earlier shows" from a channel's options: open on that channel (see below).
     val focusChannelId by viewModel.guideFocusChannel.collectAsState()
 
@@ -252,7 +264,7 @@ fun GuideScreen(
             val pxPerMs = timelinePx / span
             val rowH = if (isPhone) 64.dp else if (isTv) 56.dp else 64.dp
 
-            fun clampStart(t: Long): Long = t.coerceIn(now - maxBack, now + MAX_AHEAD - span)
+            fun clampStart(t: Long): Long = t.coerceIn(now - maxBack, now + maxAhead - span)
 
             // Keep the anchor inside the window when the window is dragged (touch) or paged.
             fun showTime(t: Long) {
@@ -361,6 +373,27 @@ fun GuideScreen(
                                 val ch = (k as? String)?.let(byId::get) ?: return@forEach
                                 if (ch.isCatchup) for (off in -1 downTo oldest) viewModel.fetchPastEpgIfMissing(ch.id, off)
                             }
+                        }
+                }
+                // Custom-playlist channels on screen: load any missing 6-hour SQLite slices for the
+                // visible time window as the user scrolls vertically or horizontally.
+                LaunchedEffect(listState, channels, span) {
+                    val byId = channels.associateBy { it.id }
+                    snapshotFlow {
+                        val keys = listState.layoutInfo.visibleItemsInfo.map { it.key }
+                        val bucket = Math.floorDiv(viewStart, 6 * 60 * MIN)
+                        keys to bucket
+                    }
+                        .distinctUntilChanged()
+                        .collectLatest { (keys, _) ->
+                            val visibleCustom = keys.mapNotNull { (it as? String)?.let(byId::get) }.filter { it.source.isNotEmpty() }
+                            if (visibleCustom.isEmpty()) return@collectLatest
+                            kotlinx.coroutines.delay(120)
+                            viewModel.fetchPlaylistEpgWindowIfMissing(
+                                visibleCustom,
+                                viewStart - 2 * 60 * MIN,
+                                viewStart + span + 6 * 60 * MIN,
+                            )
                         }
                 }
 

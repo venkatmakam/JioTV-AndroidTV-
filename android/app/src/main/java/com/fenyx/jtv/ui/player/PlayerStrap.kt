@@ -110,6 +110,15 @@ internal class EpgSource(private val vm: MainViewModel?, private val enabled: St
         }
         return map[channelId]
     }
+
+    /** Loads any missing 6-hour SQLite EPG slices for custom-playlist channels overlapping `[fromMs, toMs]`. */
+    fun loadWindow(channels: List<Channel>, fromMs: Long, toMs: Long) {
+        vm?.fetchPlaylistEpgWindowIfMissing(channels, fromMs, toMs)
+    }
+
+    /** Earliest/latest indexed timestamps for custom playlist [sourceId], or null when not indexed. */
+    fun boundsFor(sourceId: String): com.fenyx.jtv.data.EpgBounds? =
+        vm?.playlistEpgBounds?.value?.get(sourceId)
 }
 
 @Composable
