@@ -33,6 +33,10 @@ data class ZeeChannel(
     val licenseType: String = "",
     /** Original `tvg-id` from the playlist, kept after [CustomPlaylist.numbered] replaces [id]. */
     val epgId: String = "",
+    /** M3U `catchup-source` URL template, "" when absent. */
+    val catchupSource: String = "",
+    /** M3U `catchup-days` value (0 when unset). */
+    val catchupDays: Int = 0,
 )
 
 object ZeeRepository {
@@ -998,6 +1002,8 @@ https://sliv.tgaadi.workers.dev/sonymarathi.m3u8"""
         var currentCookie = ""
         var currentManifestType = ""
         var currentLicenseType = ""
+        var currentCatchupSource = ""
+        var currentCatchupDays = 0
         var currentChno = 0
 
         val lines = m3uContent.lines()
@@ -1013,6 +1019,8 @@ https://sliv.tgaadi.workers.dev/sonymarathi.m3u8"""
                 currentLogo = parseTagValue(trimmed, "tvg-logo")
                 currentGroupTitle = parseTagValue(trimmed, "group-title")
                 currentLangTag = parseTagValue(trimmed, "tvg-language")
+                currentCatchupSource = parseTagValue(trimmed, "catchup-source").trim()
+                currentCatchupDays = parseTagValue(trimmed, "catchup-days").toIntOrNull()?.coerceAtLeast(0) ?: 0
             } else if (trimmed.startsWith("#KODIPROP:inputstream.adaptive.license_key=")) {
                 currentLicenseKey = trimmed.substringAfter("=")
             } else if (trimmed.startsWith("#KODIPROP:inputstream.adaptive.manifest_type=")) {
@@ -1104,6 +1112,8 @@ https://sliv.tgaadi.workers.dev/sonymarathi.m3u8"""
                         language = finalLang,
                         stbNumber = if (raw) currentChno else finalStb,
                         licenseType = currentLicenseType,
+                        catchupSource = if (raw) currentCatchupSource else "",
+                        catchupDays = if (raw) currentCatchupDays else 0,
                     )
                 )
 
@@ -1120,6 +1130,8 @@ https://sliv.tgaadi.workers.dev/sonymarathi.m3u8"""
                 currentCookie = ""
                 currentManifestType = ""
                 currentLicenseType = ""
+                currentCatchupSource = ""
+                currentCatchupDays = 0
                 currentChno = 0
                 index++
             }

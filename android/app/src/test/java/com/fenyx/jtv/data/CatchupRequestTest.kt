@@ -176,4 +176,51 @@ class CatchupRequestTest {
         // A normal replay is unchanged.
         assertFalse(Catchup.request(ch, prog, now = stop + 1)!!.isStartOver)
     }
+
+    @Test
+    fun expandCatchupUrl_replacesStandardPlaceholders() {
+        val now = stop + 600_000L
+        assertEquals(
+            "http://10.10.0.15:5001/catchup/iptv/598.mpd?utc=1759386600",
+            Catchup.expandCatchupUrl("http://10.10.0.15:5001/catchup/iptv/598.mpd?utc={utc}", start, stop, now),
+        )
+        assertEquals(
+            "http://host/timeshift/u/p/1759386600/1759390200/3600/4200.ts",
+            Catchup.expandCatchupUrl(
+                "http://host/timeshift/u/p/\${start}/\${end}/{duration}/{offset}.ts",
+                start, stop, now,
+            ),
+        )
+        assertEquals(
+            "http://host/c/20251002063000/2025-10-02-06-30-00.m3u8",
+            Catchup.expandCatchupUrl(
+                "http://host/c/{utc:YYYYMMDDHHmmss}/{Y}-{m}-{d}-{H}-{M}-{S}.m3u8",
+                start, stop, now,
+            ),
+        )
+    }
+
+    @Test
+    fun customCatchupSource_allowsXmltvProgrammesWithoutSrnoWithinCatchupDays() {
+        val customCh = Channel(
+            id = "1000598", name = "SVBC", logoUrl = "", group = "pl:p1:Telugu", streamUrl = "",
+            channelNumber = 1000598, isCatchup = true, source = "p1", epgId = "598",
+            catchupSource = "http://10.10.0.15:5001/catchup/iptv/598.mpd?utc={utc}",
+            catchupDays = 3,
+        )
+        val xmltvProg = EpgProgram("Suprabhatam", "", startMs = start, stopMs = stop)
+        val now = stop + 60_000L
+        assertTrue(Catchup.isReplayable(customCh, xmltvProg, now))
+        assertTrue(Catchup.isReplayable(customCh, xmltvProg, start + 2 * 24 * 3_600_000L))
+        assertFalse(Catchup.isReplayable(customCh, xmltvProg, start + 4 * 24 * 3_600_000L))
+        assertFalse(Catchup.isReplayable(customCh, xmltvProg, start - 1))
+
+        val req = Catchup.request(customCh, xmltvProg, now)!!
+        assertEquals("http://10.10.0.15:5001/catchup/iptv/598.mpd?utc=1759386600", req.catchupUrl)
+        assertTrue(req.isFor(xmltvProg))
+
+        val so = Catchup.startOver(customCh, xmltvProg, start + 600_000L)!!
+        assertTrue(so.isStartOver)
+        assertEquals("http://10.10.0.15:5001/catchup/iptv/598.mpd?utc=1759386600", so.catchupUrl)
+    }
 }

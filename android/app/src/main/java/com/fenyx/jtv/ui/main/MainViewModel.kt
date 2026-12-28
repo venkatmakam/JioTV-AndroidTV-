@@ -98,6 +98,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _initialLoadDone = MutableStateFlow(false)
+    /** True once the initial channel load (Jio and/or custom playlists) has finished, even if empty. */
+    val initialLoadDone: StateFlow<Boolean> = _initialLoadDone.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
@@ -441,46 +445,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isLoading.value = true
 
         viewModelScope.launch {
-            _error.value = null
-            val app = getApplication<Application>()
-            if (!settingsManager.jioEnabledFlow.first()) { loadPlaylistsOnly(); return@launch }
+            try {
+                _error.value = null
+                val app = getApplication<Application>()
+                if (!settingsManager.jioEnabledFlow.first()) { loadPlaylistsOnly(); return@launch }
 
-            // 1) Instant load from disk so the UI appears immediately (no network wait on boot).
-            // readChannelCache is now a suspend fun that handles its own IO dispatch internally
-            // (including loading Zee channels without runBlocking deadlock risk).
-            val cached = JioApiClient.readChannelCache(app)
-            val cacheFresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { JioApiClient.isChannelCacheFresh(app) }
-            if (cached != null) {
-                publishChannels(cached)
-                _isLoading.value = false
-                Log.d("MainViewModel", "Loaded ${cached.size} channels from cache (fresh=$cacheFresh)")
-            } else {
-                _isLoading.value = true
-            }
-
-            // 2) Revalidate over the network only when there is no cache or it's stale.
-            if (cached == null || !cacheFresh) {
-                val result = JioApiClient.getMobileChannelList(app, forceNetwork = true)
-                if (result.isSuccess) {
-                    val parsedChannels = result.getOrNull() ?: emptyList()
-                    if (parsedChannels.isNotEmpty()) {
-                        publishChannels(parsedChannels)
-                    } else if (cached == null) {
-                        _error.value = str(R.string.home_no_channels_found)
-                    }
-                } else if (cached == null) {
-                    _error.value = result.exceptionOrNull().userText(UiText.of(R.string.home_error_with_detail, result.exceptionOrNull()?.message.orEmpty())).resolve(getApplication())
+                // 1) Instant load from disk so the UI appears immediately (no network wait on boot).
+                // readChannelCache is now a suspend fun that handles its own IO dispatch internally
+                // (including loading Zee channels without runBlocking deadlock risk).
+                val cached = JioApiClient.readChannelCache(app)
+                val cacheFresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { JioApiClient.isChannelCacheFresh(app) }
+                if (cached != null) {
+                    publishChannels(cached)
+                    _isLoading.value = false
+                    Log.d("MainViewModel", "Loaded ${cached.size} channels from cache (fresh=$cacheFresh)")
+                } else {
+                    _isLoading.value = true
                 }
-            }
 
-            _isLoading.value = false
+                // 2) Revalidate over the network only when there is no cache or it's stale.
+                if (cached == null || !cacheFresh) {
+                    val result = JioApiClient.getMobileChannelList(app, forceNetwork = true)
+                    if (result.isSuccess) {
+                        val parsedChannels = result.getOrNull() ?: emptyList()
+                        if (parsedChannels.isNotEmpty()) {
+                            publishChannels(parsedChannels)
+                        } else if (cached == null) {
+                            _error.value = str(R.string.home_no_channels_found)
+                        }
+                    } else if (cached == null) {
+                        _error.value = result.exceptionOrNull().userText(UiText.of(R.string.home_error_with_detail, result.exceptionOrNull()?.message.orEmpty())).resolve(getApplication())
+                    }
+                }
 
-            // 3) The fresh cache was built from the saved third-party playlists/tokens; refresh those
-            // now that the list is on screen, and re-publish only if something changed.
-            if (cached != null && cacheFresh) {
-                val current = _allChannels.value
-                val refreshed = runCatching { JioApiClient.refreshThirdPartyChannels(app, current) }.getOrNull()
-                if (refreshed != null && refreshed != current && _allChannels.value === current) publishChannels(refreshed)
+                _isLoading.value = false
+
+                // 3) The fresh cache was built from the saved third-party playlists/tokens; refresh those
+                // now that the list is on screen, and re-publish only if something changed.
+                if (cached != null && cacheFresh) {
+                    val current = _allChannels.value
+                    val refreshed = runCatching { JioApiClient.refreshThirdPartyChannels(app, current) }.getOrNull()
+                    if (refreshed != null && refreshed != current && _allChannels.value === current) publishChannels(refreshed)
+                }
+            } finally {
+                _isLoading.value = false
+                _initialLoadDone.value = true
             }
         }
     }
@@ -488,10 +497,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** JioTV off: the list is the playlists alone (saved copies first, then a network check). */
     private suspend fun loadPlaylistsOnly() {
         val app = getApplication<Application>()
+        val enabled = runCatching { settingsManager.playlistsFlow.first().any { it.enabled } }.getOrDefault(false)
+        if (!enabled) {
+            publishChannels(emptyList())
+            _isLoading.value = false
+            return
+        }
         val saved = com.fenyx.jtv.data.CustomPlaylist.load(app, network = false)
         if (saved.isNotEmpty()) publishChannels(saved)
-        _isLoading.value = saved.isEmpty()
-        publishChannels(com.fenyx.jtv.data.CustomPlaylist.load(app, network = true))
+        val refreshed = com.fenyx.jtv.data.CustomPlaylist.load(app, network = true)
+        if (refreshed.isNotEmpty() || saved.isEmpty()) publishChannels(refreshed)
         _isLoading.value = false
     }
 

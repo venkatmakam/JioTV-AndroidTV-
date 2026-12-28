@@ -638,7 +638,15 @@ fun TvPlayerScreen(
             android.util.Log.d("TvPlayer", "Fetching stream URL for channel $chNumber")
             
             // Each request is capped (StreamFetchTimeoutMs): a hung request is a failed load, not a spinner.
-            val result = if (cu != null) {
+            val result = if (cu != null && cu.catchupUrl.isNotBlank()) {
+                // Custom playlist M3U `catchup-source` replay: reuses the channel's headers & DRM license.
+                fetchWithin(StreamFetchTimeoutMs) {
+                    val sd = com.fenyx.jtv.data.CustomPlaylist.streamData(
+                        context, chNumber, failed = retryCount.intValue > 0, overrideUrl = cu.catchupUrl,
+                    )
+                    if (sd != null) Result.success(sd) else Result.failure(IllegalStateException("Catch-up stream unavailable"))
+                }
+            } else if (cu != null) {
                 // The channel the guide entry belongs to (not a language sibling): its srno is for it.
                 fetchWithin(StreamFetchTimeoutMs) {
                     com.fenyx.jtv.data.JioApiClient.getStreamUrl(context, cu.channelNumber.toString(), authData, catchup = cu.toParams())
@@ -1427,7 +1435,17 @@ fun TvPlayerScreen(
         }
     }
 
-    /** Back ladder: entry/menu/panel/browse → close; banner → hide; clean video → leave the player. */
+    val autoplayLastChannel by settingsManager.autoplayLastChannelFlow.collectAsState(initial = true)
+    var lastBackPressMs by remember { mutableLongStateOf(0L) }
+    val backAgainMsg = stringResource(R.string.player_press_back_to_exit)
+
+    fun flash(msg: String) {
+        if (ui.number.isNotEmpty()) return
+        ui.numberMiss = msg
+        scope.launch { delay(2_000); if (ui.numberMiss == msg) ui.numberMiss = null }
+    }
+
+    /** Back ladder: entry/menu/panel/browse → close; banner → hide; clean video → double-Back exit (TV autoplay) or leave. */
     fun backLadder() {
         // Whatever Back hides, a resting mouse must not bring it straight back: only new movement does.
         pointerGate.reanchor()
@@ -1444,9 +1462,28 @@ fun TvPlayerScreen(
             // Phone full screen: Back returns to the portrait page first.
             isPhone && !portrait && orientationLock == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE ->
                 setFullScreen(false)
-            // Phone/tablet: Back shrinks into the mini player (YouTube); TV: Back leaves.
+            // TV-style mode (Start with → Last channel): press Back twice within 2 s to exit the app.
+            isTv && autoplayLastChannel -> {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (nowMs - lastBackPressMs <= 2_000L) {
+                    activity?.finish()
+                } else {
+                    lastBackPressMs = nowMs
+                    flash(backAgainMsg)
+                }
+            }
+            // Phone/tablet: Back shrinks into the mini player (YouTube); TV (list mode): Back leaves.
             else -> doMinimize()
         }
+    }
+
+    // Previous channel: the (group, index) tuned before the current one.
+    var tunedNow by remember { mutableStateOf<Pair<String?, Int>?>(null) }
+    var tunedBefore by remember { mutableStateOf<Pair<String?, Int>?>(null) }
+    LaunchedEffect(currentGroup, currentIndex) {
+        val pos = currentGroup to currentIndex
+        if (tunedNow != null && tunedNow != pos) tunedBefore = tunedNow
+        tunedNow = pos
     }
 
     val actions = object : PlayerActions {
@@ -1503,6 +1540,14 @@ fun TvPlayerScreen(
         override fun openChannelList() {
             if (isTv) openBrowse() else { ui.overlay = PlayerOverlay.None; ui.showBanner() }
         }
+        override fun openHome() {
+            ui.overlay = PlayerOverlay.None
+            onBack()
+        }
+        override fun goPrevious() {
+            val p = tunedBefore
+            if (p == null) flash(context.getString(R.string.player_no_previous)) else doTune(p.first, p.second)
+        }
         override fun openSettings() {
             ui.overlay = PlayerOverlay.None
             onSettings()
@@ -1539,21 +1584,8 @@ fun TvPlayerScreen(
     remoteHook.map = remoteMap
     var muted by remember { mutableStateOf(false) }
     LaunchedEffect(exoPlayer, muted) { exoPlayer.volume = if (muted) 0f else 1f }
-    // Previous channel: the (group, index) tuned before the current one.
-    var tunedNow by remember { mutableStateOf<Pair<String?, Int>?>(null) }
-    var tunedBefore by remember { mutableStateOf<Pair<String?, Int>?>(null) }
-    LaunchedEffect(currentGroup, currentIndex) {
-        val pos = currentGroup to currentIndex
-        if (tunedNow != null && tunedNow != pos) tunedBefore = tunedNow
-        tunedNow = pos
-    }
     // Number entry without number keys: ▲/▼ change the last digit, ▶ adds one, ◀ deletes, OK goes.
     var numberPicker by remember { mutableStateOf(false) }
-    fun flash(msg: String) {
-        if (ui.number.isNotEmpty()) return
-        ui.numberMiss = msg
-        scope.launch { delay(2_000); if (ui.numberMiss == msg) ui.numberMiss = null }
-    }
     fun restartPickerTimer() {
         numberJob?.cancel()
         numberJob = scope.launch { delay(6_000); commitLatest() }
@@ -1656,6 +1688,7 @@ fun TvPlayerScreen(
         paused = userPaused,
         showRefresh = playerSetupMode == "server" || playerSetupMode == "jtv",
         refreshing = refreshingCreds,
+        hasPrevious = tunedBefore != null,
     )
 
     val overlayData = OverlayData(

@@ -33,6 +33,10 @@ data class Channel(
     val dialNumber: Int = 0,
     /** Original `tvg-id` from an own playlist, used to match programmes in XMLTV EPG files. */
     val epgId: String = "",
+    /** M3U `catchup-source` URL template for own-playlist replay, "" when absent. */
+    val catchupSource: String = "",
+    /** Number of days back [catchupSource] serves (default 7 when [catchupSource] is set). */
+    val catchupDays: Int = 0,
 )
 
 /** The number the user sees and dials: a playlist's own number, else Jio's channel number. */

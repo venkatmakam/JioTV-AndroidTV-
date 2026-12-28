@@ -119,6 +119,10 @@ internal class EpgSource(private val vm: MainViewModel?, private val enabled: St
     /** Earliest/latest indexed timestamps for custom playlist [sourceId], or null when not indexed. */
     fun boundsFor(sourceId: String): com.fenyx.jtv.data.EpgBounds? =
         vm?.playlistEpgBounds?.value?.get(sourceId)
+
+    /** Current EPG download/index status, or null without a ViewModel. */
+    fun syncStatus(): kotlinx.coroutines.flow.StateFlow<com.fenyx.jtv.data.EpgSyncStatus>? =
+        vm?.epgSyncStatus
 }
 
 @Composable

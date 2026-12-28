@@ -41,6 +41,7 @@ class SettingsManager(private val context: Context) {
         private val NOT_IN_PLAN_IDS = stringPreferencesKey("not_in_plan_ids")
 
         private val EPG_MODE = booleanPreferencesKey("epg_mode")
+        private val EPG_NOW_LINE = booleanPreferencesKey("epg_now_line")
         // Live TV page: false = list (default), true = grid.
         private val CHANNEL_GRID = booleanPreferencesKey("channel_grid_view")
         // TV player channel browser: "panel" (two-pane, default) or "strip" (the old tile strip).
@@ -209,6 +210,17 @@ class SettingsManager(private val context: Context) {
         preferences[EPG_MODE] ?: Playlist.listFromJson(preferences[PLAYLISTS]).any { it.enabled && it.epgUrl.isNotBlank() }
     }.distinctUntilChanged()
 
+    /** Vertical "now" line across the programme guide / player schedule. Off by default. */
+    val epgNowLineFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
+        preferences[EPG_NOW_LINE] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setEpgNowLine(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[EPG_NOW_LINE] = enabled
+        }
+    }
+
     val channelGridFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
         preferences[CHANNEL_GRID] ?: false
     }.distinctUntilChanged()
@@ -288,8 +300,9 @@ class SettingsManager(private val context: Context) {
         context.dataStore.edit { it[JIO_ENABLED] = on }
     }
 
+    /** Default to TV-style startup (resume the last played channel; falls back to Home when empty/missing). */
     val autoplayLastChannelFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
-        preferences[AUTOPLAY_LAST_CHANNEL] ?: false
+        preferences[AUTOPLAY_LAST_CHANNEL] ?: true
     }.distinctUntilChanged()
 
     /** In the player, Up goes to the next channel number (1 → 2 → 3), like CH+ (issue #5). */
@@ -636,7 +649,7 @@ class SettingsManager(private val context: Context) {
         LAST_CHANNEL_ID, LAST_CHANNEL_GROUP, remoteKeysKey, UI_MODE,
     )
     private val backupBooleans = listOf(
-        HARDWARE_DECODER, TUNNELING, AUDIO_NORMALIZE, GROUP_LANGUAGE_VARIANTS, HIDE_NOT_IN_PLAN, EPG_MODE,
+        HARDWARE_DECODER, TUNNELING, AUDIO_NORMALIZE, GROUP_LANGUAGE_VARIANTS, HIDE_NOT_IN_PLAN, EPG_MODE, EPG_NOW_LINE,
         CHANNEL_GRID, SIMPLE_GRID, AUTOPLAY_LAST_CHANNEL, UP_IS_NEXT_CHANNEL, pipKey,
     )
     private val backupInts = listOf(PLAYBACK_BUFFER_SEC, VOICE_BOOST, PLAYER_RESIZE_MODE, NUMBER_WAIT_MS, PLAYLIST_RELOAD_MIN)

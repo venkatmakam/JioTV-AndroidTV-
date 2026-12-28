@@ -59,6 +59,7 @@ internal data class OptionsModel(
     val paused: Boolean,
     val showRefresh: Boolean,
     val refreshing: Boolean,
+    val hasPrevious: Boolean = false,
 )
 
 /** Player actions the overlays can trigger. */
@@ -73,6 +74,10 @@ internal interface PlayerActions {
     fun pickSleep(minutes: Int)
     fun togglePause()
     fun openChannelList()
+    /** Leave the player to the full Home / channel list screen. */
+    fun openHome() = leave()
+    /** Jump back to the previously watched channel, if any. */
+    fun goPrevious() {}
     fun openSettings()
     fun refreshLogin()
     fun zap(delta: Int)
@@ -307,7 +312,9 @@ internal fun QuickMenu(
             OptionRow(stringResource(R.string.player_quality), qualityLabel(model.quality), rowH) { onOpenPage(OptionsPage.Quality) }
             OptionRow(stringResource(R.string.player_aspect), aspectLabel(model.aspect), rowH) { onOpenPage(OptionsPage.Aspect) }
             OptionRow(stringResource(if (model.paused) R.string.player_play else R.string.player_pause), "", rowH) { actions.togglePause(); onClose() }
-            OptionRow(stringResource(R.string.player_channel_list), "", rowH) { actions.openChannelList() }
+            if (model.hasPrevious) OptionRow(stringResource(R.string.player_previous_channel), "", rowH) { actions.goPrevious(); onClose() }
+            OptionRow(stringResource(R.string.player_schedule), "", rowH) { actions.openChannelList() }
+            OptionRow(stringResource(R.string.player_list_view), "", rowH) { actions.openHome() }
             OptionRow(stringResource(R.string.common_settings), "", rowH) { actions.openSettings() }
             if (touch) OptionRow(stringResource(R.string.common_close), "", rowH) { onClose() }
         }

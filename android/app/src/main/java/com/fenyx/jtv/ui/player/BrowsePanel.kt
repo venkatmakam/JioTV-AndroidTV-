@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -71,6 +72,7 @@ import coil.request.ImageRequest
 import com.fenyx.jtv.R
 import com.fenyx.jtv.data.Channel
 import com.fenyx.jtv.data.EpgProgram
+import com.fenyx.jtv.data.SettingsManager
 import com.fenyx.jtv.data.shownNo
 import com.fenyx.jtv.theme.Jtv
 import com.fenyx.jtv.ui.components.ChannelPlate
@@ -282,6 +284,11 @@ private val DetailPosterH = 90.dp
 @Composable
 internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modifier) {
     val c = Jtv.colors
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsManager(context) }
+    val nowLineEnabled by settings.epgNowLineFlow.collectAsState(initial = false)
+    val syncStatusFlow = d.epg.syncStatus()
+    val syncStatus = syncStatusFlow?.collectAsState()?.value
     val act by rememberUpdatedState(d.actions)
     val scope = rememberCoroutineScope()
     val playingId = d.playing?.id
@@ -307,7 +314,16 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
     var viewStart by remember { mutableLongStateOf(baseViewStart) }
     val viewEnd = viewStart + SCHEDULE_WINDOW_MS
     var anchor by remember { mutableLongStateOf(now) }
+    var futureConfirmKey by remember { mutableStateOf<String?>(null) }
+    var futureConfirmMsg by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(futureConfirmKey) {
+        if (futureConfirmKey != null) {
+            delay(3_000)
+            futureConfirmKey = null
+            futureConfirmMsg = null
+        }
+    }
     var catIdx by remember { mutableIntStateOf(cats.indexOfFirst { it.id == bGroup }.coerceAtLeast(0)) }
     val stepJob = remember { JobSlot() }
     val okState = remember { OkState() }
@@ -483,11 +499,17 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
         }
     }
 
+    fun jumpToNow() {
+        viewStart = latestBaseStart
+        anchor = latestNow
+        futureConfirmKey = null
+        futureConfirmMsg = null
+    }
+
     // Reset focus and window on every open.
     LaunchedEffect(ui.browseFocusToken) {
         col = BrowseCol.Schedule
-        viewStart = latestBaseStart
-        anchor = latestNow
+        jumpToNow()
         ensureRowVisible(open = true)
         repeat(4) {
             withFrameNanos { }
@@ -598,6 +620,8 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                         when (ev.key) {
                             Key.DirectionUp, Key.DirectionDown -> {
                                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                futureConfirmKey = null
+                                futureConfirmMsg = null
                                 if (list.isNotEmpty()) {
                                     ui.browseIndex = stepIndex(
                                         ui.browseIndex,
@@ -612,6 +636,8 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                             }
                             Key.DirectionLeft -> {
                                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                futureConfirmKey = null
+                                futureConfirmMsg = null
                                 when (col) {
                                     BrowseCol.Schedule -> stepScheduleLeft()
                                     BrowseCol.Channels -> focusCategories()
@@ -621,6 +647,8 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                             }
                             Key.DirectionRight -> {
                                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                futureConfirmKey = null
+                                futureConfirmMsg = null
                                 when (col) {
                                     BrowseCol.Schedule -> stepScheduleRight()
                                     BrowseCol.Channels -> {
@@ -629,6 +657,11 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                                     }
                                     BrowseCol.Categories -> closeCategoriesAndFocusChannels()
                                 }
+                                true
+                            }
+                            Key.MediaRewind, Key.MoveHome -> {
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+                                if (col == BrowseCol.Schedule) jumpToNow()
                                 true
                             }
                             Key.DirectionCenter, Key.Enter -> {
@@ -645,7 +678,26 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                                     }
                                     KeyEventType.KeyUp -> {
                                         if (!okState.longFired && list.isNotEmpty()) {
-                                            act.tune(bGroup, ui.browseIndex.coerceIn(0, list.lastIndex))
+                                            val idx = ui.browseIndex.coerceIn(0, list.lastIndex)
+                                            val ch = list[idx]
+                                            val curNow = latestNow
+                                            val curSlots = buildScheduleSlots(latestFocusedPrograms, viewStart, viewStart + SCHEDULE_WINDOW_MS)
+                                            val selProg = curSlots.getOrNull(currentSlotIndex(curSlots, anchor))?.program
+                                            if (col == BrowseCol.Schedule && selProg != null && selProg.startMs > curNow) {
+                                                val key = "${ch.id}:${selProg.startMs}"
+                                                if (futureConfirmKey == key) {
+                                                    futureConfirmKey = null
+                                                    futureConfirmMsg = null
+                                                    act.tune(bGroup, idx)
+                                                } else {
+                                                    futureConfirmKey = key
+                                                    futureConfirmMsg = context.getString(R.string.player_future_confirm, formatTime(selProg.startMs))
+                                                }
+                                            } else {
+                                                futureConfirmKey = null
+                                                futureConfirmMsg = null
+                                                act.tune(bGroup, idx)
+                                            }
                                         }
                                         true
                                     }
@@ -659,7 +711,7 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                 val chanW = if (showCategories) 196.dp else ChannelColWidth
                 val timelineW = (maxWidth - chanW).coerceAtLeast(180.dp)
                 val nowFraction = ((now - viewStart).toFloat() / SCHEDULE_WINDOW_MS.toFloat()).coerceIn(0f, 1f)
-                val showNowLine = now >= viewStart && now <= viewEnd
+                val showNowLine = nowLineEnabled && now >= viewStart && now <= viewEnd
 
                 Column(Modifier.fillMaxSize()) {
                     // ── Header: Date/time + active category label + Time ruler ──
@@ -675,7 +727,23 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (!showCategories) {
+                            if (viewStart > baseViewStart) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(c.acc)
+                                        .clickable { jumpToNow() }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.player_schedule_now),
+                                        style = textStyle(11.sp, FontWeight.Bold),
+                                        color = c.accTx,
+                                        maxLines = 1,
+                                    )
+                                }
+                            } else if (!showCategories) {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     groupLabel(bGroup),
@@ -700,7 +768,7 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             itemsIndexed(list, key = { _, ch -> ch.id }, contentType = { _, _ -> "sched" }) { i, ch ->
                                 val isFocusedRow = i == ui.browseIndex
@@ -757,8 +825,28 @@ internal fun BrowsePanel(ui: PlayerUi, d: OverlayData, modifier: Modifier = Modi
         // ── Bottom key hints for the active column ──
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            PanelHint(col, positional)
+            val statusText = when (syncStatus) {
+                com.fenyx.jtv.data.EpgSyncStatus.DOWNLOADING -> stringResource(R.string.settings_guide_status_downloading)
+                com.fenyx.jtv.data.EpgSyncStatus.EXTRACTING -> stringResource(R.string.settings_guide_status_extracting)
+                com.fenyx.jtv.data.EpgSyncStatus.PARSING -> stringResource(R.string.settings_guide_status_parsing)
+                com.fenyx.jtv.data.EpgSyncStatus.ERROR -> stringResource(R.string.settings_guide_status_error)
+                else -> null
+            }
+            if (futureConfirmMsg != null) {
+                JText(futureConfirmMsg!!, 13.sp, color = c.acc, weight = FontWeight.SemiBold)
+            } else {
+                PanelHint(col, positional)
+            }
             Spacer(Modifier.weight(1f))
+            if (statusText != null) {
+                Text(
+                    statusText,
+                    style = textStyle(12.sp, FontWeight.SemiBold),
+                    color = if (syncStatus == com.fenyx.jtv.data.EpgSyncStatus.ERROR) c.error else c.acc,
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 14.dp),
+                )
+            }
             if (positional) {
                 JText(stringResource(R.string.player_panel_fav_note), 13.sp, color = c.t2)
             } else {
@@ -892,7 +980,7 @@ private fun ScheduleChannelRow(
                     .width(channelColWidth)
                     .fillMaxHeight()
                     .padding(end = 6.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(chBg)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -951,10 +1039,10 @@ private fun ScheduleChannelRow(
                         modifier = Modifier
                             .weight(slot.durationMs.toFloat())
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(blockBg)
                             .then(
-                                if (isLive && !isSelected) Modifier.border(1.dp, c.acc.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                                if (isLive && !isSelected) Modifier.border(1.dp, c.acc.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
                                 else Modifier,
                             )
                             .clickable(
@@ -1025,7 +1113,7 @@ private fun ExpandedProgrammeDetail(
                 modifier = Modifier
                     .width(DetailPosterW)
                     .height(DetailPosterH)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(c.s1),
             )
             Spacer(Modifier.width(14.dp))

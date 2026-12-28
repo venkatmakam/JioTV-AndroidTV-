@@ -210,43 +210,66 @@ fun MainNavigation() {
     // collapse ran (0 channels), which is what caused the black "0 channels / Loading…" screen on boot.
     val allChannels by mainViewModel.displayChannels.collectAsState()
     val isLoading by mainViewModel.isLoading.collectAsState()
+    val playlistsLoading by mainViewModel.playlistsLoading.collectAsState()
+    val initialLoadDone by mainViewModel.initialLoadDone.collectAsState()
 
-    androidx.compose.runtime.LaunchedEffect(autoplayLastChannel, lastChannelId, allChannels, isLoading) {
-        android.util.Log.d("Autoplay", "on=$autoplayLastChannel last=$lastChannelId list=${allChannels.size} loading=$isLoading done=${hasAutoPlayed.value}")
+    androidx.compose.runtime.LaunchedEffect(
+        jioEnabled, authData != null, autoplayLastChannel, lastChannelId, lastChannelGroup,
+        allChannels, isLoading, playlistsLoading, initialLoadDone,
+    ) {
+        // Don't evaluate autoplay while onboarding / sign-in is still active.
+        if (jioEnabled == null || (authData == null && jioEnabled == true)) return@LaunchedEffect
+        android.util.Log.d(
+            "Autoplay",
+            "on=$autoplayLastChannel last=$lastChannelId group=$lastChannelGroup list=${allChannels.size} loading=$isLoading plLoading=$playlistsLoading doneLoad=$initialLoadDone done=${hasAutoPlayed.value}",
+        )
         when (autoplayLastChannel) {
             true -> {
-                // The state copy starts as null; read the stored value so a not-yet-loaded id isn't taken as "none saved" (#38).
-                val lastChannelId = lastChannelId ?: settingsManager.lastChannelIdFlow.first()
-                when {
-                    hasAutoPlayed.value -> { /* already handled */ }
-                    // No channel was ever saved (or auth was cleared) -> don't hang on the spinner,
-                    // just show the home screen.
-                    lastChannelId == null -> hasAutoPlayed.value = true
-                    // Kick off the channel load (served from cache when fresh, so this is fast).
-                    allChannels.isEmpty() && !isLoading && !autoplayFetchRequested.value -> {
-                        autoplayFetchRequested.value = true
-                        mainViewModel.fetchChannels()
+                if (hasAutoPlayed.value) return@LaunchedEffect
+                // Read directly from DataStore so an uncollected initial null isn't mistaken for "none saved".
+                val savedId = lastChannelId ?: settingsManager.lastChannelIdFlow.first()
+                val savedGroup = lastChannelGroup ?: settingsManager.lastChannelGroupFlow.first()
+                // First start (no last channel ever played) -> open Home / channel list right away.
+                if (savedId == null) {
+                    hasAutoPlayed.value = true
+                    return@LaunchedEffect
+                }
+                // Own-playlist mode with no enabled playlists -> go straight to "Add your first playlist".
+                if (jioEnabled == false && settingsManager.playlistsFlow.first().none { it.enabled }) {
+                    hasAutoPlayed.value = true
+                    return@LaunchedEffect
+                }
+                // Kick off the channel load once (cached playlists/Jio list emit fast).
+                if (allChannels.isEmpty() && !isLoading && !autoplayFetchRequested.value) {
+                    autoplayFetchRequested.value = true
+                    mainViewModel.fetchChannels()
+                    return@LaunchedEffect
+                }
+                if (allChannels.isNotEmpty()) {
+                    val inGroup = savedGroup?.let {
+                        com.fenyx.jtv.ui.main.playIndex(savedId, it, mainViewModel.getChannelsByGroup(it), allChannels)
                     }
-                    allChannels.isNotEmpty() -> {
+                    val channelIndex = allChannels.indexOfFirst { it.id == savedId }
+                    // A favourite/global channel may be absent from displayChannels (e.g. language filter): still open it.
+                    val idx = inGroup ?: channelIndex.takeIf { it >= 0 }
+                    if (idx != null) {
                         hasAutoPlayed.value = true
-                        val inGroup = lastChannelId?.let { id ->
-                            lastChannelGroup?.let {
-                                com.fenyx.jtv.ui.main.playIndex(id, it, mainViewModel.getChannelsByGroup(it), allChannels)
-                            }
-                        }
-                        val channelIndex = allChannels.indexOfFirst { it.id == lastChannelId }
-                        // A favourite/global channel may be absent from displayChannels (e.g. language filter): still open it.
-                        val idx = inGroup ?: channelIndex.takeIf { it >= 0 }
-                        android.util.Log.i("Autoplay", "last=$lastChannelId group=$lastChannelGroup found=${idx != null} list=${allChannels.size}")
-                        if (idx != null && session.value == null) {
+                        android.util.Log.i("Autoplay", "last=$savedId group=$savedGroup found=true list=${allChannels.size}")
+                        if (session.value == null) {
                             // Group no longer holds the channel (e.g. unfavourited): play it from all.
-                            openPlayer(idx, if (inGroup != null) lastChannelGroup else null)
+                            openPlayer(idx, if (inGroup != null) savedGroup else null)
                         }
+                        return@LaunchedEffect
                     }
-                    // Load finished but produced no channels (e.g. offline first run) -> fall through
-                    // to the home screen instead of spinning forever.
-                    // The shown list is filtered off the main thread and can lag the loaded one: wait for it (#38).
-                    !isLoading && mainViewModel.allChannels.value.isEmpty() -> hasAutoPlayed.value = true
+                    // Channel not found yet: only give up once initial load & playlist refresh truly finished
+                    // (otherwise a slower playlist / network fetch would be abandoned to the channel list).
+                    if (initialLoadDone && !isLoading && !playlistsLoading) {
+                        android.util.Log.i("Autoplay", "last=$savedId group=$savedGroup found=false after load list=${allChannels.size}")
+                        hasAutoPlayed.value = true
+                    }
+                } else if (initialLoadDone && !isLoading && !playlistsLoading && mainViewModel.allChannels.value.isEmpty()) {
+                    // Load finished with no channels (offline first run / empty playlist) -> fall through to Home.
+                    hasAutoPlayed.value = true
                 }
             }
             false -> hasAutoPlayed.value = true

@@ -146,4 +146,9 @@
     <string name="player_schedule_no_info">जानकारी नहीं</string>
     <string name="player_hint_programme">प्रोग्राम</string>
     <string name="player_hint_schedule">शेड्यूल</string>
+    <string name="player_schedule">शेड्यूल</string>
+    <string name="player_list_view">लिस्ट व्यू</string>
+    <string name="player_press_back_to_exit">बाहर निकलने के लिए फिर से Back दबाएँ</string>
+    <string name="player_schedule_now">अभी</string>
+    <string name="player_future_confirm">%1$s पर शुरू होगा — लाइव देखने के लिए फिर से OK दबाएँ</string>
 </resources>

@@ -88,6 +88,8 @@
 
     <!-- Programme guide -->
     <string name="settings_guide_desc">Show what\'s on now and later</string>
+    <string name="settings_guide_now_line">Current time line</string>
+    <string name="settings_guide_now_line_desc">Show a vertical line for the current time in the programme guide</string>
     <string name="settings_guide_source">Guide source</string>
     <string name="settings_change">Change</string>
     <string name="settings_guide_update">Update the guide now</string>

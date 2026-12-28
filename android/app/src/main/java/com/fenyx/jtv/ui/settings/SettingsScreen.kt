@@ -83,6 +83,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
     val fastZapMode by settingsManager.fastZapModeFlow.collectAsState(initial = com.fenyx.jtv.data.FastZap.MODE_AUTO)
     val playerResizeMode by settingsManager.playerResizeModeFlow.collectAsState(initial = 0)
     val epgMode by settingsManager.epgModeFlow.collectAsState(initial = false)
+    val epgNowLine by settingsManager.epgNowLineFlow.collectAsState(initial = false)
     val epgUrl by settingsManager.epgUrlFlow.collectAsState(initial = "https://avkb.short.gy/epg.xml.gz")
     val epgSyncStatus by mainViewModel.epgSyncStatus.collectAsState()
     // Playlists: JioTV as a switchable source + the user's own playlists.
@@ -96,7 +97,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         val list = settingsManager.playlistsFlow.first()
         settingsManager.setPlaylists(if (list.any { it.id == p.id }) list.map { if (it.id == p.id) p else it } else list + p)
     }
-    val autoplayLastChannel by settingsManager.autoplayLastChannelFlow.collectAsState(initial = false)
+    val autoplayLastChannel by settingsManager.autoplayLastChannelFlow.collectAsState(initial = true)
     val openOnStart by settingsManager.openOnStartFlow.collectAsState(initial = com.fenyx.jtv.AutoStart.OFF)
     // Re-checked on every return to the app, so it updates after "Display over other apps".
     var canAutoOpen by remember { mutableStateOf(true) }
@@ -261,9 +262,16 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
             }
         })
         playlists.forEach { p ->
+            val host = p.hostLabel()
+            val epgHost = runCatching { java.net.URI(p.resolvedEpgUrl()).host }.getOrNull().orEmpty()
+            val epgTag = when {
+                epgHost.isBlank() -> ""
+                epgHost == host -> " · EPG"
+                else -> " · EPG: $epgHost"
+            }
             add(SRow.Item("pl_${p.id}", p.name, value = playlistStatus(p, playlistCounts[p.id], playlistsLoading),
                 description = stringResource(if (p.isXtream) R.string.playlist_kind_xtream else R.string.playlist_kind_m3u) +
-                    p.hostLabel().takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()) { editingPlaylist = p })
+                    host.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() + epgTag) { editingPlaylist = p })
         }
         if (playlists.isNotEmpty()) {
             add(SRow.Item("plReload", stringResource(R.string.playlist_reload),
@@ -331,6 +339,8 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         if (showGuide) add(SRow.Section(stringResource(R.string.settings_section_guide)))
         if (showGuide) add(SRow.Item("epg", stringResource(R.string.settings_section_guide), value = onOff(epgMode),
             description = stringResource(R.string.settings_guide_desc)) { scope.launch { settingsManager.setEpgMode(!epgMode) } })
+        if (showGuide) add(SRow.Item("epgNowLine", stringResource(R.string.settings_guide_now_line), value = onOff(epgNowLine),
+            description = stringResource(R.string.settings_guide_now_line_desc)) { scope.launch { settingsManager.setEpgNowLine(!epgNowLine) } })
         if (jioEnabled) add(SRow.Item("epgUrl", stringResource(R.string.settings_guide_source), value = stringResource(R.string.settings_change), description = epgUrl) { sheet = Sheet.EpgUrl })
         if (showGuide) add(SRow.Item("epgRefresh", stringResource(R.string.settings_guide_update), value = stringResource(when (epgSyncStatus) {
             EpgSyncStatus.IDLE -> R.string.settings_guide_status_idle

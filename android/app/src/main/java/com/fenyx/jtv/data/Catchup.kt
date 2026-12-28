@@ -30,6 +30,8 @@ data class CatchupRequest(
      * future end, so it's "now - 1 min" when the request was made). 0 = a finished show (end = [stopMs]).
      */
     val untilMs: Long = 0L,
+    /** Expanded M3U `catchup-source` URL for custom-playlist catch-up, "" for Jio catch-up. */
+    val catchupUrl: String = "",
 ) {
     /** A start-over of the airing show: when the recording ends, the player goes back to live. */
     val isStartOver: Boolean get() = untilMs > 0
@@ -49,14 +51,88 @@ object Catchup {
     /** Oldest day offset Jio's getepg serves for catch-up. */
     const val OLDEST_OFFSET = -6
 
+    private const val DAY_MS = 24L * 60 * 60 * 1000
+    private val UTC_FORMAT_TAG = Regex("""\$?\{utc:([^}]+)\}""")
+
     /**
-     * Jio can replay [p] on [ch]: both the channel and the programme carry Jio's catch-up flag
-     * (jiotv_go: isCatchupAvailable=false channels never play), the guide has its srno, it has
-     * started, and it began within the last 7 days.
+     * Expands standard M3U `catchup-source` placeholders (`{utc}`, `{start}`, `{utcend}`, `{end}`,
+     * `{lutc}`, `{duration}`, `{offset}`, `{timestamp}`, `$`-prefixed variants, `{Y}/{m}/{d}/{H}/{M}/{S}`,
+     * and `{utc:<format>}`) into a playable URL.
      */
-    fun isReplayable(ch: Channel, p: EpgProgram, now: Long): Boolean =
-        ch.isCatchup && p.catchup && !p.srno.isNullOrBlank() &&
-            p.startMs <= now && p.stopMs > p.startMs && now - p.startMs <= WINDOW_MS
+    fun expandCatchupUrl(
+        template: String,
+        startMs: Long,
+        endMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val startSec = (startMs / 1000L).coerceAtLeast(0L)
+        val endSec = (endMs / 1000L).coerceAtLeast(startSec)
+        val nowSec = (nowMs / 1000L).coerceAtLeast(0L)
+        val durationSec = (endSec - startSec).coerceAtLeast(60L)
+        val offsetSec = (nowSec - startSec).coerceAtLeast(0L)
+
+        var out = template.trim()
+        // Custom UTC date-format placeholders like {utc:YYYYMMDDHHMMSS} or {utc:yyyy-MM-dd'T'HH:mm:ss'Z'}.
+        out = UTC_FORMAT_TAG.replace(out) { m ->
+            val pattern = m.groupValues[1]
+                .replace("YYYY", "yyyy")
+                .replace("DD", "dd")
+            runCatching {
+                java.text.SimpleDateFormat(pattern, java.util.Locale.ENGLISH).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date(startMs))
+            }.getOrDefault(startSec.toString())
+        }
+
+        val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = startMs
+        }
+        fun two(n: Int) = if (n < 10) "0$n" else n.toString()
+
+        val replacements = arrayOf(
+            "\${start}" to startSec.toString(),
+            "\${timestamp}" to startSec.toString(),
+            "\${utc}" to startSec.toString(),
+            "\${end}" to endSec.toString(),
+            "\${utcend}" to endSec.toString(),
+            "\${lutc}" to nowSec.toString(),
+            "\${duration}" to durationSec.toString(),
+            "\${offset}" to offsetSec.toString(),
+            "{start}" to startSec.toString(),
+            "{timestamp}" to startSec.toString(),
+            "{utc}" to startSec.toString(),
+            "{end}" to endSec.toString(),
+            "{utcend}" to endSec.toString(),
+            "{lutc}" to nowSec.toString(),
+            "{duration}" to durationSec.toString(),
+            "{offset}" to offsetSec.toString(),
+            "{Y}" to utcCal.get(java.util.Calendar.YEAR).toString(),
+            "{m}" to two(utcCal.get(java.util.Calendar.MONTH) + 1),
+            "{d}" to two(utcCal.get(java.util.Calendar.DAY_OF_MONTH)),
+            "{H}" to two(utcCal.get(java.util.Calendar.HOUR_OF_DAY)),
+            "{M}" to two(utcCal.get(java.util.Calendar.MINUTE)),
+            "{S}" to two(utcCal.get(java.util.Calendar.SECOND)),
+        )
+        for ((k, v) in replacements) {
+            if (out.contains(k)) out = out.replace(k, v)
+        }
+        return out
+    }
+
+    /**
+     * True when [p] on [ch] can be replayed:
+     * - Custom M3U channel with `catchup-source`: started within `catchup-days` (default 7 days).
+     * - Jio channel: both channel and programme carry Jio's catch-up flag, has `srno`, started within 7 days.
+     */
+    fun isReplayable(ch: Channel, p: EpgProgram, now: Long): Boolean {
+        if (p.startMs > now || p.stopMs <= p.startMs) return false
+        if (ch.catchupSource.isNotBlank()) {
+            val days = if (ch.catchupDays > 0) ch.catchupDays else 7
+            val windowMs = days.toLong() * DAY_MS
+            return now - p.startMs <= windowMs
+        }
+        return ch.isCatchup && p.catchup && !p.srno.isNullOrBlank() && now - p.startMs <= WINDOW_MS
+    }
 
     /** A finished programme that can't be replayed (shown dimmed, "Not available to replay"). */
     fun isPastNotReplayable(ch: Channel, p: EpgProgram, now: Long): Boolean =
@@ -64,6 +140,9 @@ object Catchup {
 
     fun request(ch: Channel, p: EpgProgram, now: Long = System.currentTimeMillis()): CatchupRequest? {
         if (!isReplayable(ch, p, now)) return null
+        val customUrl = if (ch.catchupSource.isNotBlank()) {
+            expandCatchupUrl(ch.catchupSource, p.startMs, p.stopMs, now)
+        } else ""
         return CatchupRequest(
             channelId = ch.id,
             channelNumber = ch.channelNumber,
@@ -73,6 +152,7 @@ object Catchup {
             stopMs = p.stopMs,
             showtime = p.showtime.orEmpty(),
             title = p.title,
+            catchupUrl = customUrl,
         )
     }
 
@@ -84,11 +164,16 @@ object Catchup {
 
     /**
      * "Watch from the start" for [p] while it is on: a replay from its start up to a minute ago, or
-     * null when Jio can't replay it or it began less than [START_OVER_MIN_RUN_MS] ago.
+     * null when it can't be replayed or began less than [START_OVER_MIN_RUN_MS] ago.
      */
     fun startOver(ch: Channel, p: EpgProgram, now: Long = JioClock.nowMs()): CatchupRequest? {
         if (now >= p.stopMs || now - p.startMs < START_OVER_MIN_RUN_MS) return null
-        return request(ch, p, now)?.copy(untilMs = now - START_OVER_LAG_MS)
+        val endMs = now - START_OVER_LAG_MS
+        val req = request(ch, p, now) ?: return null
+        val customUrl = if (ch.catchupSource.isNotBlank()) {
+            expandCatchupUrl(ch.catchupSource, p.startMs, endMs, now)
+        } else ""
+        return req.copy(untilMs = endMs, catchupUrl = customUrl)
     }
 
     /** The programme right after [after] in [programs] (sorted by start), or null. */

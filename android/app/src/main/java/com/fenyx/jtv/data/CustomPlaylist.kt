@@ -238,9 +238,12 @@ object CustomPlaylist {
             channelNumber = zc.channelNumber,
             licenseUrl = lic.ifEmpty { null },
             language = zc.language,
+            isCatchup = zc.catchupSource.isNotBlank(),
             source = p.id,
             dialNumber = zc.stbNumber,
             epgId = zc.epgId,
+            catchupSource = zc.catchupSource,
+            catchupDays = if (zc.catchupSource.isNotBlank()) zc.catchupDays else 0,
         )
     }
 
@@ -303,32 +306,44 @@ object CustomPlaylist {
     /**
      * How to play own-playlist channel [channelId]; null when it isn't in a playlist (any more).
      * [failed] = the player is retrying it: its playlist is downloaded again first (see [reloadAfterFailure]).
+     * [overrideUrl] plays an expanded M3U `catchup-source` URL with the channel's same headers and DRM keys.
      */
-    suspend fun streamData(context: Context, channelId: String, failed: Boolean = false): StreamData? {
+    suspend fun streamData(
+        context: Context,
+        channelId: String,
+        failed: Boolean = false,
+        overrideUrl: String? = null,
+    ): StreamData? {
         val n = channelId.toIntOrNull() ?: return null
         if (byNumber[n] == null) load(context, network = false)
-        if (failed) reloadAfterFailure(context, n)
+        if (failed && overrideUrl.isNullOrBlank()) reloadAfterFailure(context, n)
         val zc = byNumber[n] ?: return null
+        val targetUrl = overrideUrl?.takeIf { it.isNotBlank() }?.substringBefore('|') ?: zc.streamUrl
         val headers = buildMap {
             if (zc.userAgent.isNotEmpty()) put("User-Agent", zc.userAgent)
             if (zc.referer.isNotEmpty()) put("Referer", zc.referer)
             if (zc.origin.isNotEmpty()) put("Origin", zc.origin)
             if (zc.cookie.isNotEmpty()) put("Cookie", zc.cookie)
         }
-        val path = zc.streamUrl.substringBefore('?').lowercase()
+        val path = targetUrl.substringBefore('?').lowercase()
         val kind = when {
-            zc.isMpd -> 1
+            path.endsWith(".mpd") -> 1
             path.endsWith(".m3u8") -> 0
             path.endsWith(".ts") || path.endsWith(".mp4") -> 2
+            zc.isMpd -> 1
             // No extension (common in IPTV lists): look at the first bytes once.
-            else -> kinds[n] ?: withContext(Dispatchers.IO) { sniff(zc.streamUrl, headers) }.also { kinds[n] = it }
+            else -> if (overrideUrl.isNullOrBlank()) {
+                kinds[n] ?: withContext(Dispatchers.IO) { sniff(targetUrl, headers) }.also { kinds[n] = it }
+            } else {
+                withContext(Dispatchers.IO) { sniff(targetUrl, headers) }
+            }
         }
         val licHeaders = headers + licenseHeaders(zc.licenseKey)
         val lic = license(zc).let { l ->
             if (l.startsWith(CLEARKEY_URL)) withContext(Dispatchers.IO) { clearKeyFromServer(l.removePrefix(CLEARKEY_URL), licHeaders) } else l
         }
         return StreamData(
-            streamUrl = zc.streamUrl,
+            streamUrl = targetUrl,
             licenseUrl = lic,
             isMpd = kind == 1,
             headers = headers,

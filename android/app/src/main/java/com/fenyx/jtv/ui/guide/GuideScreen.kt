@@ -146,6 +146,7 @@ fun GuideScreen(
     val isPhone = form == FormFactor.Phone
 
     val epgMode by settings.epgModeFlow.collectAsState(initial = null)
+    val showNowLine by settings.epgNowLineFlow.collectAsState(initial = false)
     val allChannels by viewModel.displayChannels.collectAsState()
     val groups by viewModel.groups.collectAsState()
     val favoriteOrder by viewModel.favoriteOrder.collectAsState()
@@ -371,7 +372,7 @@ fun GuideScreen(
                             kotlinx.coroutines.delay(250)
                             keys.forEach { k ->
                                 val ch = (k as? String)?.let(byId::get) ?: return@forEach
-                                if (ch.isCatchup) for (off in -1 downTo oldest) viewModel.fetchPastEpgIfMissing(ch.id, off)
+                                if (ch.isCatchup && ch.source.isEmpty()) for (off in -1 downTo oldest) viewModel.fetchPastEpgIfMissing(ch.id, off)
                             }
                         }
                 }
@@ -425,10 +426,10 @@ fun GuideScreen(
                     Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        // Now-line drawn OVER the cells (owner's choice), kept at low opacity so names stay readable.
+                        // Now-line drawn OVER the cells when enabled in Settings (off by default).
                         .drawWithContent {
                             drawContent()
-                            if (nowX in 0f..timelinePx) {
+                            if (showNowLine && nowX in 0f..timelinePx) {
                                 val w = 2.dp.toPx()
                                 drawRect(nowLineColor, Offset(frozenPx + nowX - w / 2, 0f), Size(w, size.height))
                             }
@@ -501,7 +502,11 @@ fun GuideScreen(
                         }
                         .focusable(),
                 ) {
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         itemsIndexed(channels, key = { _, ch -> ch.id }, contentType = { _, _ -> "guide-row" }) { row, ch ->
                             val progs = epgData[ch.id]
                             val isRowFocused = row == focusRow
@@ -945,7 +950,7 @@ private fun Cell(
             .fillMaxHeight()
             .padding(vertical = 3.dp)
             .then(if (past && !focused) Modifier.alpha(0.5f) else Modifier)
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,

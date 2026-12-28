@@ -135,4 +135,19 @@ class CustomPlaylistTest {
         val badEpg = Playlist(id = "p4", name = "D", url = "https://m3u.example/list.m3u", epgUrl = "not-a-url")
         assertEquals(Playlist.Problem.EPG_LINK, Playlist.problem(badEpg))
     }
+
+    @Test fun parseM3uKeepsCatchupSourceAndDaysInRawMode() {
+        val sample = """
+            #EXTM3U
+            #EXTINF:-1 catchup="default" catchup-days="7" catchup-source="http://10.10.0.15:5001/catchup/iptv/598.mpd?utc={utc}" tvg-id="598" tvg-name="SVBC" group-title="Telugu", SVBC
+            http://10.10.0.15:5001/live/mpd/598
+            #EXTINF:-1 tvg-id="776" tvg-name="No Catchup" group-title="Telugu", No Catchup
+            http://10.10.0.15:5001/live/mpd/776
+        """.trimIndent()
+        val parsed = CustomPlaylist.numbered(a, ZeeRepository.parseM3u(sample, raw = true))
+        assertEquals("http://10.10.0.15:5001/catchup/iptv/598.mpd?utc={utc}", parsed[0].catchupSource)
+        assertEquals(7, parsed[0].catchupDays)
+        assertEquals("", parsed[1].catchupSource)
+        assertEquals(0, parsed[1].catchupDays)
+    }
 }
