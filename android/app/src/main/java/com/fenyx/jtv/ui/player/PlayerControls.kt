@@ -475,6 +475,7 @@ internal fun SeekRow(
     barFocus: FocusRequester? = null,
     liveFocus: FocusRequester? = null,
     upFocus: FocusRequester? = null,
+    downFocus: FocusRequester? = null,
     onBarFocus: (Boolean) -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
@@ -487,9 +488,9 @@ internal fun SeekRow(
             LiveSeekBar(
                 ts, onCommit = { actions.seekTo(it) }, onInteract = onInteract,
                 modifier = Modifier.weight(1f).alpha(if (quiet) 0f else 1f).then(
-                    if (upFocus != null || liveFocus != null) Modifier.focusProperties {
+                    if (upFocus != null || liveFocus != null || downFocus != null) Modifier.focusProperties {
                         upFocus?.let { up = it }
-                        liveFocus?.let { down = it }
+                        (downFocus ?: liveFocus)?.let { down = it }
                     } else Modifier,
                 ),
                 focus = barFocus, onFocus = { barFocused = it; onBarFocus(it) },
@@ -505,7 +506,12 @@ internal fun SeekRow(
                 ts, onClick = { actions.goLive() },
                 modifier = Modifier
                     .then(if (liveFocus != null) Modifier.focusRequester(liveFocus) else Modifier)
-                    .then(if (upFocus != null) Modifier.focusProperties { up = upFocus } else Modifier),
+                    .then(
+                        if (upFocus != null || downFocus != null) Modifier.focusProperties {
+                            upFocus?.let { up = it }
+                            downFocus?.let { down = it }
+                        } else Modifier,
+                    ),
             )
         }
         trailing()

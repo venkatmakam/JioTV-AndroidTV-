@@ -161,4 +161,15 @@
     <string name="player_press_back_to_exit">Press Back again to exit</string>
     <string name="player_schedule_now">Now</string>
     <string name="player_future_confirm">Starts at %1$s — press OK again to watch live</string>
+    <string name="player_multiscreen">Multiscreen</string>
+    <string name="player_multiscreen_add">Add channel</string>
+    <string name="player_multiscreen_change">Change channel</string>
+    <string name="player_multiscreen_fullscreen">Full screen</string>
+    <string name="player_multiscreen_remove">Remove channel</string>
+    <string name="player_multiscreen_exit">Exit multiscreen</string>
+    <string name="player_multiscreen_switch_2">Switch to 2 screens</string>
+    <string name="player_multiscreen_switch_4">Switch to 4 screens</string>
+    <string name="player_multiscreen_pick_title">Choose a channel</string>
+    <string name="player_multiscreen_hint_move">tile</string>
+    <string name="player_multiscreen_tile_error">Could not play (decoder/DRM limit or network error)</string>
 </resources>

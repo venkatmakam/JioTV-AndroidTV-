@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.rememberScrollState
@@ -57,7 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Which second-level picker / dialog is open. */
-private enum class Sheet { None, Theme, DeviceType, AppLanguage, Accent, ChannelView, BrowserStyle, StartWith, OpenOnStart, AutoStartPermission, AutoStartNoScreen, Quality, Language, PictureSize, Buffer, FastZap, NumberWait, EpgUrl, PlaylistReload, PlaylistAdd, PlaylistWeb, Update, ConfirmSignOut, ConfirmChangeMethod }
+private enum class Sheet { None, Theme, DeviceType, AppLanguage, Accent, ChannelView, BrowserStyle, Multiscreen, StartWith, OpenOnStart, AutoStartPermission, AutoStartNoScreen, Quality, Language, PictureSize, Buffer, FastZap, NumberWait, EpgUrl, PlaylistReload, PlaylistAdd, PlaylistWeb, Update, ConfirmSignOut, ConfirmChangeMethod }
 
 /**
  * Settings, v2 "Everyday": a plain two-level list. Section labels, then rows of *label + current
@@ -81,6 +82,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
     val playlistReloadMin by settingsManager.playlistReloadMinFlow.collectAsState(initial = com.fenyx.jtv.data.SettingsManager.PLAYLIST_RELOAD_DEFAULT_MIN)
     val numberWaitMs by settingsManager.numberWaitMsFlow.collectAsState(initial = com.fenyx.jtv.data.SettingsManager.NUMBER_WAIT_DEFAULT_MS)
     val fastZapMode by settingsManager.fastZapModeFlow.collectAsState(initial = com.fenyx.jtv.data.FastZap.MODE_AUTO)
+    val multiscreenCount by settingsManager.multiscreenCountFlow.collectAsState(initial = SettingsManager.MULTISCREEN_DEFAULT)
     val playerResizeMode by settingsManager.playerResizeModeFlow.collectAsState(initial = 0)
     val epgMode by settingsManager.epgModeFlow.collectAsState(initial = false)
     val epgNowLine by settingsManager.epgNowLineFlow.collectAsState(initial = false)
@@ -330,6 +332,9 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         if (Jtv.isTv) add(SRow.Item("browser", stringResource(R.string.settings_browser_style),
             value = stringResource(if (browserPanel) R.string.settings_browser_panel else R.string.settings_browser_strip),
             description = stringResource(R.string.settings_browser_style_desc)) { sheet = Sheet.BrowserStyle })
+        if (Jtv.isTv) add(SRow.Item("multiscreen", stringResource(R.string.settings_multiscreen),
+            value = stringResource(if (multiscreenCount == 4) R.string.settings_multiscreen_4 else R.string.settings_multiscreen_2),
+            description = stringResource(R.string.settings_multiscreen_desc)) { sheet = Sheet.Multiscreen })
         if (showPip) add(SRow.Item("pip", stringResource(R.string.settings_pip), value = onOff(pipOnLeave),
             description = stringResource(R.string.settings_pip_desc)) { scope.launch { settingsManager.setPipOnLeave(!pipOnLeave) } })
         if (showRemote) add(SRow.Item("remote", stringResource(R.string.settings_remote), value = remoteProfileLabel(remoteMap),
@@ -503,35 +508,177 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
                 if (form != FormFactor.Phone) JtvClock(now, size = if (isTv) 22.sp else 20.sp)
             }
             Spacer(Modifier.height(8.dp))
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .focusRestorer(),
-                state = listState,
-                contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
-                itemsIndexed(rows, key = { _, r -> r.key }, contentType = { _, r -> r::class }) { _, r ->
-                    when (r) {
-                        is SRow.Section -> SettingsSection(r.title)
-                        is SRow.Item -> SettingsRow(
-                            label = r.label,
-                            value = r.value,
-                            description = r.description,
-                            destructive = r.key == "signout",
-                            modifier = when (r.key) {
-                                "theme" -> Modifier.focusRequester(firstItemFocus)
-                                "remote" -> Modifier.focusRequester(remoteRowFocus)
-                                else -> Modifier
+            val twoColumn = isTv || form == FormFactor.Tablet
+            if (twoColumn) {
+                val sections = remember(rows) {
+                    val out = mutableListOf<Pair<String, MutableList<SRow.Item>>>()
+                    for (r in rows) {
+                        when (r) {
+                            is SRow.Section -> out.add(r.title to mutableListOf())
+                            is SRow.Item -> out.lastOrNull()?.second?.add(r)
+                        }
+                    }
+                    out.filter { it.second.isNotEmpty() }
+                }
+                var selectedSection by rememberSaveable { mutableIntStateOf(0) }
+                val safeIdx = selectedSection.coerceIn(0, (sections.size - 1).coerceAtLeast(0))
+                val activeSection = sections.getOrNull(safeIdx)
+                val catListState = rememberLazyListState()
+                val detailListState = remember(safeIdx) { LazyListState() }
+                val catReqs = remember(sections.size) { List(sections.size) { FocusRequester() } }
+                val detailFirstFocus = remember(safeIdx) { FocusRequester() }
+                var focusDetailToken by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(Unit) {
+                    if (isTv && catReqs.isNotEmpty()) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        runCatching { catReqs[safeIdx].requestFocus() }.getOrNull()
+                    }
+                }
+                LaunchedEffect(focusDetailToken) {
+                    if (focusDetailToken > 0) {
+                        androidx.compose.runtime.withFrameNanos { }
+                        runCatching { detailFirstFocus.requestFocus() }.getOrNull()
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    // Left column: Settings categories
+                    LazyColumn(
+                        state = catListState,
+                        modifier = Modifier
+                            .width(if (isTv) 256.dp else 210.dp)
+                            .fillMaxHeight()
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (ev.key) {
+                                    Key.DirectionLeft -> true
+                                    Key.DirectionRight -> {
+                                        focusDetailToken++
+                                        true
+                                    }
+                                    else -> false
+                                }
                             },
-                            onClick = r.onClick,
-                        )
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        itemsIndexed(sections, key = { idx, pair -> "${idx}_${pair.first}" }) { idx, (title, items) ->
+                            val isSelected = idx == safeIdx
+                            JtvClickable(
+                                onClick = {
+                                    selectedSection = idx
+                                    focusDetailToken++
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .focusRequester(catReqs[idx])
+                                    .onFocusChanged { if (it.hasFocus) selectedSection = idx },
+                                container = if (isSelected) c.s2 else Color.Transparent,
+                            ) { focused ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp).align(Alignment.CenterStart),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        title,
+                                        style = textStyle(if (isTv) 16.sp else 15.sp, if (isSelected || focused) FontWeight.SemiBold else FontWeight.Normal),
+                                        color = if (focused) c.invTx else if (isSelected) c.tx else c.t2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        items.size.toString(),
+                                        style = textStyle(13.sp).copy(fontFeatureSettings = "tnum"),
+                                        color = if (focused) c.invTx.copy(alpha = 0.7f) else if (isSelected) c.t2 else c.t3,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Subtle vertical divider
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(c.line.copy(alpha = 0.6f)))
+
+                    // Right column: Rows inside the selected category
+                    if (activeSection != null) {
+                        LazyColumn(
+                            state = detailListState,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .focusRestorer()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft) {
+                                        catReqs.getOrNull(safeIdx)?.let { runCatching { it.requestFocus() }.getOrNull() }
+                                        true
+                                    } else false
+                                },
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            item(key = "hdr_${activeSection.first}") {
+                                SettingsSection(activeSection.first)
+                            }
+                            itemsIndexed(activeSection.second, key = { _, r -> r.key }) { i, r ->
+                                val reqMod = when {
+                                    r.key == "remote" -> Modifier.focusRequester(remoteRowFocus)
+                                    i == 0 -> Modifier.focusRequester(detailFirstFocus)
+                                    else -> Modifier
+                                }
+                                SettingsRow(
+                                    label = r.label,
+                                    value = r.value,
+                                    description = r.description,
+                                    destructive = r.key == "signout",
+                                    modifier = reqMod,
+                                    onClick = r.onClick,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .focusRestorer(),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    itemsIndexed(rows, key = { _, r -> r.key }, contentType = { _, r -> r::class }) { _, r ->
+                        when (r) {
+                            is SRow.Section -> SettingsSection(r.title)
+                            is SRow.Item -> SettingsRow(
+                                label = r.label,
+                                value = r.value,
+                                description = r.description,
+                                destructive = r.key == "signout",
+                                modifier = when (r.key) {
+                                    "theme" -> Modifier.focusRequester(firstItemFocus)
+                                    "remote" -> Modifier.focusRequester(remoteRowFocus)
+                                    else -> Modifier
+                                },
+                                onClick = r.onClick,
+                            )
+                        }
                     }
                 }
             }
             if (isTv) {
                 Spacer(Modifier.height(6.dp))
-                KeyHint(listOf(stringResource(R.string.settings_hint_ok_key) to stringResource(R.string.settings_hint_change), stringResource(R.string.common_back) to stringResource(R.string.settings_hint_close)))
+                KeyHint(listOf(
+                    stringResource(R.string.player_key_left_right) to stringResource(R.string.player_hint_move),
+                    stringResource(R.string.settings_hint_ok_key) to stringResource(R.string.settings_hint_change),
+                    stringResource(R.string.common_back) to stringResource(R.string.settings_hint_close),
+                ))
             }
         }
 
@@ -585,6 +732,11 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
                 listOf("panel" to stringResource(R.string.settings_browser_panel), "strip" to stringResource(R.string.settings_browser_strip)),
                 if (browserPanel) "panel" else "strip",
                 onSelect = { v -> scope.launch { settingsManager.setPlayerBrowserPanel(v == "panel") }; sheet = Sheet.None },
+                onDismiss = { sheet = Sheet.None })
+            Sheet.Multiscreen -> PickerDialog(stringResource(R.string.settings_multiscreen),
+                listOf("2" to stringResource(R.string.settings_multiscreen_2), "4" to stringResource(R.string.settings_multiscreen_4)),
+                multiscreenCount.toString(),
+                onSelect = { v -> scope.launch { settingsManager.setMultiscreenCount(v.toInt()) }; sheet = Sheet.None },
                 onDismiss = { sheet = Sheet.None })
             Sheet.StartWith -> PickerDialog(stringResource(R.string.settings_start), startOptions, if (autoplayLastChannel) "last" else "list",
                 onSelect = { v -> scope.launch { settingsManager.setAutoplayLastChannel(v == "last") }; sheet = Sheet.None },

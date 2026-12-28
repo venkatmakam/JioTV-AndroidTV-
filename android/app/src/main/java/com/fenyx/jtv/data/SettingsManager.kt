@@ -100,6 +100,11 @@ class SettingsManager(private val context: Context) {
         private val NUMBER_WAIT_MS = intPreferencesKey("channel_number_wait_ms")
         // Settings → Fast channel switching (FastZap): auto / on / off. Not in backups: it suits a device.
         private val FAST_ZAP_MODE = stringPreferencesKey("fast_zap_mode")
+        // Settings → Multiscreen layout: 2 (side-by-side) or 4 (2×2 grid).
+        private val MULTISCREEN_COUNT = intPreferencesKey("multiscreen_count")
+        const val MULTISCREEN_DEFAULT = 2
+        val MULTISCREEN_CHOICES = listOf(2, 4)
+        fun multiscreenCount(stored: Int?): Int = if (stored == 4) 4 else 2
         // Settings → Reload playlists: minutes between downloads of each playlist (#71).
         private val PLAYLIST_RELOAD_MIN = intPreferencesKey("playlist_reload_min")
         const val PLAYLIST_RELOAD_DEFAULT_MIN = 720
@@ -358,6 +363,13 @@ class SettingsManager(private val context: Context) {
 
     suspend fun setFastZapMode(mode: String) {
         context.dataStore.edit { it[FAST_ZAP_MODE] = FastZap.mode(mode) }
+    }
+
+    /** Settings → Multiscreen layout: 2 (side-by-side, default) or 4 (2×2 grid). */
+    val multiscreenCountFlow: Flow<Int> = context.dataStore.data.map { multiscreenCount(it[MULTISCREEN_COUNT]) }.distinctUntilChanged()
+
+    suspend fun setMultiscreenCount(count: Int) {
+        context.dataStore.edit { it[MULTISCREEN_COUNT] = multiscreenCount(count) }
     }
 
     suspend fun setUpIsNextChannel(enabled: Boolean) {
@@ -652,7 +664,7 @@ class SettingsManager(private val context: Context) {
         HARDWARE_DECODER, TUNNELING, AUDIO_NORMALIZE, GROUP_LANGUAGE_VARIANTS, HIDE_NOT_IN_PLAN, EPG_MODE, EPG_NOW_LINE,
         CHANNEL_GRID, SIMPLE_GRID, AUTOPLAY_LAST_CHANNEL, UP_IS_NEXT_CHANNEL, pipKey,
     )
-    private val backupInts = listOf(PLAYBACK_BUFFER_SEC, VOICE_BOOST, PLAYER_RESIZE_MODE, NUMBER_WAIT_MS, PLAYLIST_RELOAD_MIN)
+    private val backupInts = listOf(PLAYBACK_BUFFER_SEC, VOICE_BOOST, PLAYER_RESIZE_MODE, NUMBER_WAIT_MS, PLAYLIST_RELOAD_MIN, MULTISCREEN_COUNT)
 
     /** The settings the user changed (absent = default, so it isn't written), as plain JSON values. */
     suspend fun exportSettings(): org.json.JSONObject {

@@ -492,6 +492,41 @@ fun MainNavigation() {
                             backStack.add(if (a == com.fenyx.jtv.data.RemoteAction.Search) Search else Guide)
                         },
                         isActive = isTop,
+                        onMultiScreen = { chId, grp ->
+                            // Replace Player so its hardware decoder is released before MultiScreen opens.
+                            pop()
+                            backStack.add(MultiScreen(initialChannelId = chId, initialGroup = grp))
+                        },
+                    )
+                }
+                entry<MultiScreen> { msArgs ->
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        val window = (view.context as? android.app.Activity)?.window
+                        val ctl = window?.let { androidx.core.view.WindowInsetsControllerCompat(it, view) }
+                        ctl?.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        ctl?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                        onDispose {
+                            if (!com.fenyx.jtv.theme.DeviceKind.isTv(context)) {
+                                ctl?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                            }
+                        }
+                    }
+                    com.fenyx.jtv.ui.player.MultiScreenScreen(
+                        initialChannelId = msArgs.initialChannelId,
+                        initialGroup = msArgs.initialGroup,
+                        mainViewModel = mainViewModel,
+                        onOpenSingle = { ch, grp ->
+                            pop()
+                            val idx = mainViewModel.displayChannels.value.indexOfFirst { it.id == ch.id }
+                            if (idx >= 0) {
+                                openPlayer(idx, null)
+                            } else {
+                                val gIdx = grp?.let { mainViewModel.getChannelsByGroup(it).indexOfFirst { c -> c.id == ch.id } } ?: -1
+                                if (gIdx >= 0) openPlayer(gIdx, grp)
+                            }
+                        },
+                        onBack = pop,
                     )
                 }
             },
@@ -576,6 +611,7 @@ private fun PlayerForChannel(
     modifier: Modifier = Modifier,
     onRemoteScreen: (com.fenyx.jtv.data.RemoteAction) -> Unit = {},
     isActive: Boolean = true,
+    onMultiScreen: ((channelId: String, group: String?) -> Unit)? = null,
 ) {
     val groups by mainViewModel.groups.collectAsState()
     // Reactive (not a one-shot snapshot) so if the player is opened while the collapsed
@@ -634,5 +670,6 @@ private fun PlayerForChannel(
         catchup = catchup, // catch-up
         onRemoteScreen = onRemoteScreen,
         isActive = isActive,
+        onMultiScreen = onMultiScreen,
     )
 }

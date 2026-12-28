@@ -14,3 +14,7 @@ import kotlinx.serialization.Serializable
     val catchup: com.fenyx.jtv.data.CatchupRequest? = null,
 ) : NavKey
 @Serializable data object Guide : NavKey
+@Serializable data class MultiScreen(
+    val initialChannelId: String = "",
+    val initialGroup: String? = null,
+) : NavKey

@@ -379,6 +379,10 @@
     <string name="settings_browser_style_desc">The list that opens when you press Left while watching</string>
     <string name="settings_browser_panel">Two-pane</string>
     <string name="settings_browser_strip">Strip</string>
+    <string name="settings_multiscreen">Multiscreen layout</string>
+    <string name="settings_multiscreen_desc">How many channels show at once in multiscreen view</string>
+    <string name="settings_multiscreen_2">2 screens</string>
+    <string name="settings_multiscreen_4">4 screens</string>
 
     <!-- Backup of settings + favourites -->
     <string name="backup_saved_all">Saved your settings and favourites to %s</string>

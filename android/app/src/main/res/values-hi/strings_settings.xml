@@ -379,6 +379,10 @@
     <string name="settings_browser_style_desc">देखते समय बाएँ दबाने पर खुलने वाली सूची</string>
     <string name="settings_browser_panel">दो हिस्सों में</string>
     <string name="settings_browser_strip">पट्टी</string>
+    <string name="settings_multiscreen">मल्टीस्क्रीन लेआउट</string>
+    <string name="settings_multiscreen_desc">मल्टीस्क्रीन में एक साथ कितने चैनल दिखें</string>
+    <string name="settings_multiscreen_2">2 स्क्रीन</string>
+    <string name="settings_multiscreen_4">4 स्क्रीन</string>
 
     <!-- Backup of settings + favourites -->
     <string name="backup_saved_all">आपकी सेटिंग्स और फ़ेवरेट %s में सेव हो गए</string>

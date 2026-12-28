@@ -117,6 +117,8 @@ fun TvPlayerScreen(
     onRemoteScreen: (com.fenyx.jtv.data.RemoteAction) -> Unit = {},
     /** TV: true when this player is on top of backStack, false when obscured (Settings/Guide opened). */
     isActive: Boolean = true,
+    /** Open multiscreen view seeded with the current channel (TV only). */
+    onMultiScreen: ((channelId: String, group: String?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // The app theme (the player itself is dark-only); the mini player matches the app.
@@ -1544,6 +1546,11 @@ fun TvPlayerScreen(
             ui.overlay = PlayerOverlay.None
             onBack()
         }
+        override fun openMultiScreen() {
+            val chId = currentChannel?.id ?: return
+            ui.overlay = PlayerOverlay.None
+            onMultiScreen?.invoke(chId, currentGroup)
+        }
         override fun goPrevious() {
             val p = tunedBefore
             if (p == null) flash(context.getString(R.string.player_no_previous)) else doTune(p.first, p.second)
@@ -2372,7 +2379,7 @@ private fun android.content.Context.findActivity(): ComponentActivity? {
  * `jwk:` licences are handled by the caller with their own DRM session manager).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun jioMediaItemBuilder(
+internal fun jioMediaItemBuilder(
     streamData: com.fenyx.jtv.data.JioApiClient.StreamData,
     metadata: androidx.media3.common.MediaMetadata,
 ): MediaItem.Builder {

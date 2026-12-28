@@ -6,11 +6,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Color
@@ -24,6 +28,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -247,53 +252,93 @@ internal fun TvOverlays(ui: PlayerUi, d: OverlayData) {
     }
 }
 
+/** Crisp 2×2 grid icon for Multiscreen (no material-icons-extended dependency needed). */
+private val MultiscreenGridIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "MultiscreenGrid",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.White)
+        fun rect(x: Float, y: Float, w: Float, h: Float) {
+            addPath(
+                pathData = listOf(
+                    androidx.compose.ui.graphics.vector.PathNode.MoveTo(x, y),
+                    androidx.compose.ui.graphics.vector.PathNode.HorizontalTo(x + w),
+                    androidx.compose.ui.graphics.vector.PathNode.VerticalTo(y + h),
+                    androidx.compose.ui.graphics.vector.PathNode.HorizontalTo(x),
+                    androidx.compose.ui.graphics.vector.PathNode.Close,
+                ),
+                fill = fill,
+            )
+        }
+        rect(3f, 3f, 8f, 8f)
+        rect(13f, 3f, 8f, 8f)
+        rect(3f, 13f, 8f, 8f)
+        rect(13f, 13f, 8f, 8f)
+    }.build()
+}
+
 /**
- * TV controls layer (OK on the picture): top bar (Back with a mouse, channel, Channels, Settings,
- * clock), Previous / Play-Pause / Next, then seek bar, time behind and Live, the slim show line and
- * the key hint. Focus starts on Play/Pause (or the bar when opened by seeking). Up from the centre
- * row goes to Settings, Down to the bar, Down again to Live.
+ * TV controls layer (OK on the picture): clean top bar (Back with a mouse, channel title, clock),
+ * Previous / Play-Pause / Next, then seek bar, a colorful shortcut icon row directly above the
+ * channel/programme info card, and the key hint. Focus starts on Play/Pause (or the bar when
+ * opened by seeking). Down moves through Seek bar → Shortcuts; Up moves back up.
  */
 @Composable
 private fun TvControls(ui: PlayerUi, d: OverlayData) {
-    val c = Jtv.colors
     val act by rememberUpdatedState(d.actions)
     val ts = d.timeshift
     val paused = d.model.paused
     val playFr = remember { FocusRequester() }
     val barFr = remember { FocusRequester() }
     val liveFr = remember { FocusRequester() }
-    val settingsFr = remember { FocusRequester() }
+    val shortcutFr = remember { FocusRequester() }
     val token = ui.controlsFocusToken
     LaunchedEffect(token) {
         withFrameNanos { }
         runCatching {
             if (ui.controlsFocusTarget == ControlFocus.Bar && ts.seekable) barFr.requestFocus() else playFr.requestFocus()
-        }
+        }.getOrNull()
     }
     val bump = remember(ui) { { ui.bannerToken++; Unit } }
+
+    val favLabel = stringResource(R.string.player_favourite)
+    val scheduleLabel = stringResource(R.string.player_schedule)
+    val multiLabel = stringResource(R.string.player_multiscreen)
+    val listLabel = stringResource(R.string.player_list_view)
+    val optionsLabel = stringResource(R.string.player_options)
+    val settingsLabel = stringResource(R.string.common_settings)
+
+    val upFromShortcuts = if (ts.seekable) barFr else if (ts.hasLiveButton) liveFr else playFr
+    val downFromCentre = if (ts.seekable) barFr else if (ts.hasLiveButton) liveFr else shortcutFr
+
     Box(Modifier.fillMaxSize()) {
         Row(
             Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 48.dp, vertical = 27.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val toCentre = Modifier.focusProperties { down = playFr }
-            if (ui.pointerChrome) OverVideoButton(stringResource(R.string.common_back), { act.leave() }, icon = Icons.AutoMirrored.Filled.ArrowBack, modifier = toCentre)
+            if (ui.pointerChrome) {
+                OverVideoButton(
+                    stringResource(R.string.common_back),
+                    { act.leave() },
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    modifier = Modifier.focusProperties { down = playFr },
+                )
+            }
             ControlsTitle(d.playing, 18.sp, 520.dp)
             Spacer(Modifier.weight(1f))
-            OverVideoButton(stringResource(R.string.player_channels), { act.openChannelList() }, icon = Icons.AutoMirrored.Filled.List, modifier = toCentre)
-            OverVideoButton(
-                stringResource(R.string.common_settings), { ui.openOptions() }, icon = Icons.Filled.Settings,
-                modifier = toCentre.focusRequester(settingsFr),
-            )
             Plaque { JtvClock(LocalNow.current) }
         }
         CentreControls(
             paused = paused, buffering = d.buffering, actions = act,
             modifier = Modifier.align(Alignment.Center),
             side = 56.dp, main = 72.dp, gap = 48.dp,
-            playFocus = playFr, upFocus = settingsFr,
-            downFocus = if (ts.seekable) barFr else if (ts.hasLiveButton) liveFr else null,
+            playFocus = playFr,
+            downFocus = downFromCentre,
             onPlayFocus = { f ->
                 if (f) ui.focusedControl = ControlFocus.Play
                 else if (ui.focusedControl == ControlFocus.Play) ui.focusedControl = ControlFocus.None
@@ -302,16 +347,121 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 48.dp)) {
             SeekRow(
                 ts, act, onInteract = bump,
-                barFocus = barFr, liveFocus = liveFr, upFocus = playFr,
+                barFocus = barFr, liveFocus = liveFr, upFocus = playFr, downFocus = shortcutFr,
                 onBarFocus = { f ->
                     if (f) ui.focusedControl = ControlFocus.Bar
                     else if (ui.focusedControl == ControlFocus.Bar) ui.focusedControl = ControlFocus.None
                 },
             )
             Spacer(Modifier.height(10.dp))
+            // Colorful shortcut icon bar directly above the programme info card.
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val upMod = Modifier.focusProperties { up = upFromShortcuts }
+                ShortcutChip(
+                    icon = Icons.Filled.Star,
+                    label = favLabel,
+                    accent = Color(0xFFF59E0B),
+                    active = d.model.favourite,
+                    onClick = { bump(); act.toggleFavourite() },
+                    onFocus = bump,
+                    modifier = upMod.focusRequester(shortcutFr),
+                )
+                ShortcutChip(
+                    icon = Icons.Filled.DateRange,
+                    label = scheduleLabel,
+                    accent = Color(0xFF38BDF8),
+                    onClick = { act.openChannelList() },
+                    onFocus = bump,
+                    modifier = upMod,
+                )
+                ShortcutChip(
+                    icon = MultiscreenGridIcon,
+                    label = multiLabel,
+                    accent = Color(0xFFA78BFA),
+                    onClick = { act.openMultiScreen() },
+                    onFocus = bump,
+                    modifier = upMod,
+                )
+                ShortcutChip(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    label = listLabel,
+                    accent = Color(0xFF34D399),
+                    onClick = { act.openHome() },
+                    onFocus = bump,
+                    modifier = upMod,
+                )
+                ShortcutChip(
+                    icon = Icons.Filled.MoreVert,
+                    label = optionsLabel,
+                    accent = Color(0xFFFB923C),
+                    onClick = { ui.openOptions() },
+                    onFocus = bump,
+                    modifier = upMod,
+                )
+                ShortcutChip(
+                    icon = Icons.Filled.Settings,
+                    label = settingsLabel,
+                    accent = Color(0xFF2DD4BF),
+                    onClick = { act.openSettings() },
+                    onFocus = bump,
+                    modifier = upMod,
+                )
+            }
             d.playing?.let { EpgStrap(it, d.epg, TvStrap) }
             BottomHint(hints(if (paused && ts.seekable) ControlsPausedHint else ControlsHint))
         }
+    }
+}
+
+/** Colorful rounded icon pill for the player OK-controls shortcut row. */
+@Composable
+private fun ShortcutChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    accent: Color,
+    onClick: () -> Unit,
+    onFocus: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> accent
+        active -> accent.copy(alpha = 0.28f)
+        else -> StrapBg
+    }
+    val borderColor = when {
+        focused -> Color.White
+        active -> accent
+        else -> accent.copy(alpha = 0.55f)
+    }
+    val iconTint = if (focused) Color.Black else accent
+    val textColor = if (focused) Color.Black else Color.White.copy(alpha = 0.92f)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(bg)
+            .border(if (focused) 2.dp else 1.2.dp, borderColor, RoundedCornerShape(22.dp))
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocus()
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        androidx.tv.material3.Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = iconTint,
+            modifier = Modifier.size(20.dp),
+        )
+        JText(label, 14.sp, weight = FontWeight.SemiBold, color = textColor)
     }
 }
 

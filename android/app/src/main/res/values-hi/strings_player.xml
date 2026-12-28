@@ -151,4 +151,15 @@
     <string name="player_press_back_to_exit">बाहर निकलने के लिए फिर से Back दबाएँ</string>
     <string name="player_schedule_now">अभी</string>
     <string name="player_future_confirm">%1$s पर शुरू होगा — लाइव देखने के लिए फिर से OK दबाएँ</string>
+    <string name="player_multiscreen">मल्टीस्क्रीन</string>
+    <string name="player_multiscreen_add">चैनल जोड़ें</string>
+    <string name="player_multiscreen_change">चैनल बदलें</string>
+    <string name="player_multiscreen_fullscreen">पूरी स्क्रीन</string>
+    <string name="player_multiscreen_remove">चैनल हटाएँ</string>
+    <string name="player_multiscreen_exit">मल्टीस्क्रीन बंद करें</string>
+    <string name="player_multiscreen_switch_2">2 स्क्रीन पर बदलें</string>
+    <string name="player_multiscreen_switch_4">4 स्क्रीन पर बदलें</string>
+    <string name="player_multiscreen_pick_title">चैनल चुनें</string>
+    <string name="player_multiscreen_hint_move">टाइल</string>
+    <string name="player_multiscreen_tile_error">नहीं चला (डिकोडर/DRM सीमा या नेटवर्क दिक्कत)</string>
 </resources>

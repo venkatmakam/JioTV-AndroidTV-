@@ -41,6 +41,7 @@ object JioExoPlayerFactory {
         maxBufferSec: Int = 60,
         dialogueProcessor: androidx.media3.common.audio.AudioProcessor? = null,
         fastZap: Boolean = false,
+        multiscreen: Boolean = false,
     ): Built {
         // Amlogic Audio Sync Fix + optional dialogue (center-channel) processor. We insert the
         // processor via DefaultAudioProcessorChain so the built-in Sonic processor (used by the live
@@ -82,7 +83,7 @@ object JioExoPlayerFactory {
         // crawled up over ~30s. These TVs are on wired/strong Wi-Fi, so seed an optimistic estimate and
         // let ABR correct downward if it's wrong (fast) rather than upward from the floor (slow).
         val bandwidthMeter = DefaultBandwidthMeter.Builder(context)
-            .setInitialBitrateEstimate(C.TRACK_TYPE_VIDEO, INITIAL_VIDEO_BITRATE_ESTIMATE)
+            .setInitialBitrateEstimate(C.TRACK_TYPE_VIDEO, if (multiscreen) 1_500_000L else INITIAL_VIDEO_BITRATE_ESTIMATE)
             .build()
 
         // Climb quality quickly and drop reluctantly: default requires 10s of buffer before stepping
@@ -109,6 +110,8 @@ object JioExoPlayerFactory {
                 // refuse switches that would not be seamless: ABR holds its rendition instead of glitching.
                 // For a LIVE TV app a rock-steady picture beats chasing the last rung of bitrate.
                 .setAllowVideoNonSeamlessAdaptiveness(false)
+                // Multiscreen caps each tile at 480p so 2–4 concurrent decoders fit comfortably in RAM.
+                .apply { if (multiscreen) setMaxVideoSize(854, 480) }
                 // Quality bounds (min AND max) are applied per-selection in TvPlayerScreen so an explicit
                 // user choice is a FLOOR as well as a ceiling.
                 .build()
@@ -118,19 +121,19 @@ object JioExoPlayerFactory {
         // stalls at the live edge (the main cause of mid-view "loading" + black flashes). largeHeap is
         // set in the manifest so this is comfortably within RAM. After a rebuffer we wait for a solid
         // cushion (12s) before resuming so playback doesn't stutter-loop.
-        val maxBufferMs = (maxBufferSec.coerceIn(15, 180)) * 1000
-        val minBufferMs = (maxBufferMs / 2).coerceAtLeast(15000)
+        val maxBufferMs = if (multiscreen) 15_000 else (maxBufferSec.coerceIn(15, 180)) * 1000
+        val minBufferMs = if (multiscreen) 6_000 else (maxBufferMs / 2).coerceAtLeast(15000)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 minBufferMs,
                 maxBufferMs,
                 600,    // Buffer required to START — low so channels zap in well under a second
-                5000    // Buffer required to resume after a rebuffer — short so a stall isn't a long freeze
+                if (multiscreen) 2_500 else 5000 // Buffer required to resume after a rebuffer
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             // Smaller back-buffer: 20s of already-played video is wasted RAM on weak TVs (they only
             // rewind within the ~1-min live window anyway) and adds GC pressure.
-            .setBackBuffer(8000, true)
+            .setBackBuffer(if (multiscreen) 0 else 8000, !multiscreen)
             .build()
 
         // ─── The "picture blinks/judders every few seconds" fix ───

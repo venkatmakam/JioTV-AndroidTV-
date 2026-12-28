@@ -76,6 +76,8 @@ internal interface PlayerActions {
     fun openChannelList()
     /** Leave the player to the full Home / channel list screen. */
     fun openHome() = leave()
+    /** Open 2- or 4-screen multiscreen view starting with the current channel. */
+    fun openMultiScreen() {}
     /** Jump back to the previously watched channel, if any. */
     fun goPrevious() {}
     fun openSettings()
@@ -241,7 +243,7 @@ internal fun OptionsPanel(
 }
 
 @Composable
-private fun OptionRow(label: String, value: String, h: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun OptionRow(label: String, value: String, h: Dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Jtv.colors
     JtvClickable(onClick = onClick, modifier = modifier.fillMaxWidth().height(h)) { focused ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
@@ -315,6 +317,7 @@ internal fun QuickMenu(
             if (model.hasPrevious) OptionRow(stringResource(R.string.player_previous_channel), "", rowH) { actions.goPrevious(); onClose() }
             OptionRow(stringResource(R.string.player_schedule), "", rowH) { actions.openChannelList() }
             OptionRow(stringResource(R.string.player_list_view), "", rowH) { actions.openHome() }
+            if (!touch) OptionRow(stringResource(R.string.player_multiscreen), "", rowH) { actions.openMultiScreen() }
             OptionRow(stringResource(R.string.common_settings), "", rowH) { actions.openSettings() }
             if (touch) OptionRow(stringResource(R.string.common_close), "", rowH) { onClose() }
         }
