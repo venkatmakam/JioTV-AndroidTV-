@@ -116,6 +116,11 @@ internal class EpgSource(private val vm: MainViewModel?, private val enabled: St
         vm?.fetchPlaylistEpgWindowIfMissing(channels, fromMs, toMs)
     }
 
+    /** Loads Jio's native guide for an earlier catch-up day (`offset` -1..-6). */
+    fun loadPastDay(channelId: String, offset: Int) {
+        vm?.fetchPastEpgIfMissing(channelId, offset)
+    }
+
     /** Earliest/latest indexed timestamps for custom playlist [sourceId], or null when not indexed. */
     fun boundsFor(sourceId: String): com.fenyx.jtv.data.EpgBounds? =
         vm?.playlistEpgBounds?.value?.get(sourceId)
@@ -155,10 +160,10 @@ internal fun programMeta(p: EpgProgram, language: String?): String {
 @Composable
 internal fun EpgStrap(
     channel: Channel, epg: EpgSource, s: StrapSizes, modifier: Modifier = Modifier, playing: Boolean = true,
-    timeshift: Timeshift? = null,
+    timeshift: Timeshift? = null, showProgress: Boolean = true,
 ) {
     val nn = rememberNowNext(epg, channel.id, always = playing)
-    InfoStrap(channel, nn, LocalNow.current, s, modifier, timeshift)
+    InfoStrap(channel, nn, LocalNow.current, s, modifier, timeshift, showProgress)
 }
 
 /**
@@ -184,6 +189,8 @@ internal fun InfoStrap(
     channel: Channel, nn: NowNext?, now: Long, s: StrapSizes, modifier: Modifier = Modifier,
     /** The playing channel's timeshift: "Behind live −02:35" next to the name while behind. */
     timeshift: Timeshift? = null,
+    /** Hide the inline EPG bar when the main controls bar already shows the current show progress. */
+    showProgress: Boolean = true,
 ) {
     val c = Jtv.colors
     val cur = nn?.now
@@ -222,7 +229,8 @@ internal fun InfoStrap(
                         if (left <= 10) EndsSoonPill(cur.stopMs, fontSize = s.metaSize)
                         else JText(pluralStringResource(R.plurals.player_min_left, left, left), s.metaSize, color = c.t2)
                     }
-                    JtvProgress(cur.progress(now), Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    if (showProgress) JtvProgress(cur.progress(now), Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    else Spacer(Modifier.height(4.dp))
                 }
                 nn.later.firstOrNull()?.let { p ->
                     JText(

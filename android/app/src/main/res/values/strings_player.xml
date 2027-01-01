@@ -157,7 +157,7 @@
     <string name="player_hint_programme">programme</string>
     <string name="player_hint_schedule">schedule</string>
     <string name="player_schedule">Schedule</string>
-    <string name="player_list_view">List view</string>
+    <string name="player_list_view">Main screen</string>
     <string name="player_press_back_to_exit">Press Back again to exit</string>
     <string name="player_schedule_now">Now</string>
     <string name="player_future_confirm">Starts at %1$s — press OK again to watch live</string>
@@ -172,4 +172,18 @@
     <string name="player_multiscreen_pick_title">Choose a channel</string>
     <string name="player_multiscreen_hint_move">tile</string>
     <string name="player_multiscreen_tile_error">Could not play (decoder/DRM limit or network error)</string>
+    <string name="player_catchup">Catch-up</string>
+    <string name="player_catchup_today">Today</string>
+    <string name="player_catchup_yesterday">Yesterday</string>
+    <string name="player_catchup_resume">Resume · %1$s (%2$s)</string>
+    <string name="player_catchup_watch_live">Watch live</string>
+    <string name="player_catchup_playing">Playing</string>
+    <string name="player_catchup_from_start">Watch from start</string>
+    <string name="player_catchup_empty">No catch-up shows for this day.</string>
+    <string name="player_catchup_loading">Loading shows…</string>
+    <string name="player_catchup_unavailable">No catch-up on this channel.</string>
+    <string name="player_catchup_leave_title">Leave replay?</string>
+    <string name="player_catchup_leave_message">You\'re watching a catch-up replay. Change channel? You can resume later from Previous channel or Catch-up.</string>
+    <string name="player_catchup_keep_watching">Keep watching</string>
+    <string name="player_catchup_change_channel">Change channel</string>
 </resources>

@@ -60,6 +60,7 @@ internal data class OptionsModel(
     val showRefresh: Boolean,
     val refreshing: Boolean,
     val hasPrevious: Boolean = false,
+    val savedReplay: SavedReplay? = null,
 )
 
 /** Player actions the overlays can trigger. */
@@ -100,6 +101,10 @@ internal interface PlayerActions {
     fun goLive() {}
     /** Replay [p], the show on now, from its start (Jio catch-up); live again when it catches up. */
     fun watchFromStart(p: com.fenyx.jtv.data.EpgProgram) {}
+    /** Open the in-player catch-up programme list for the current channel. */
+    fun openCatchup() {}
+    /** Start playing a catch-up replay directly inside the player (optionally resuming at [resumeMs]). */
+    fun playCatchup(req: com.fenyx.jtv.data.CatchupRequest, resumeMs: Long = 0L) {}
 }
 
 /**
@@ -309,17 +314,24 @@ internal fun QuickMenu(
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            OptionRow(stringResource(R.string.player_favourite), onOff(model.favourite), rowH, Modifier.focusRequester(first)) { actions.toggleFavourite() }
+            if (model.hasPrevious) {
+                OptionRow(stringResource(R.string.player_previous_channel), "", rowH, Modifier.focusRequester(first)) { actions.goPrevious(); onClose() }
+            }
+            OptionRow(
+                stringResource(R.string.player_favourite), onOff(model.favourite), rowH,
+                if (model.hasPrevious) Modifier else Modifier.focusRequester(first),
+            ) { actions.toggleFavourite() }
             if (model.langChoices.size > 1) OptionRow(stringResource(R.string.player_language), model.langLabel, rowH) { onOpenPage(OptionsPage.Language) }
             OptionRow(stringResource(R.string.player_quality), qualityLabel(model.quality), rowH) { onOpenPage(OptionsPage.Quality) }
-            OptionRow(stringResource(R.string.player_aspect), aspectLabel(model.aspect), rowH) { onOpenPage(OptionsPage.Aspect) }
-            OptionRow(stringResource(if (model.paused) R.string.player_play else R.string.player_pause), "", rowH) { actions.togglePause(); onClose() }
-            if (model.hasPrevious) OptionRow(stringResource(R.string.player_previous_channel), "", rowH) { actions.goPrevious(); onClose() }
-            OptionRow(stringResource(R.string.player_schedule), "", rowH) { actions.openChannelList() }
-            OptionRow(stringResource(R.string.player_list_view), "", rowH) { actions.openHome() }
-            if (!touch) OptionRow(stringResource(R.string.player_multiscreen), "", rowH) { actions.openMultiScreen() }
-            OptionRow(stringResource(R.string.common_settings), "", rowH) { actions.openSettings() }
-            if (touch) OptionRow(stringResource(R.string.common_close), "", rowH) { onClose() }
+            // TV has these in the OK Controls bar and Player Options; keep them here for touch only.
+            if (touch) {
+                OptionRow(stringResource(R.string.player_aspect), aspectLabel(model.aspect), rowH) { onOpenPage(OptionsPage.Aspect) }
+                OptionRow(stringResource(if (model.paused) R.string.player_play else R.string.player_pause), "", rowH) { actions.togglePause(); onClose() }
+                OptionRow(stringResource(R.string.player_schedule), "", rowH) { actions.openChannelList() }
+                OptionRow(stringResource(R.string.player_list_view), "", rowH) { actions.openHome() }
+                OptionRow(stringResource(R.string.common_settings), "", rowH) { actions.openSettings() }
+                OptionRow(stringResource(R.string.common_close), "", rowH) { onClose() }
+            }
         }
     }
 }

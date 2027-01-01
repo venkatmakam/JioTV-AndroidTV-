@@ -23,9 +23,17 @@ class RemoteKeysTest {
         assertEquals(RemoteAction.QuickMenu, std.actionFor(KeyEvent.KEYCODE_MENU, 0, false))
         assertEquals(RemoteAction.QuickMenu, std.actionFor(KeyEvent.KEYCODE_DPAD_CENTER, 0, true))
         assertEquals(RemoteAction.PlayPause, std.actionFor(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0, false))
-        // Keys with a built-in job and no action stay unmapped, so the player's own handling runs.
-        assertNull(std.actionFor(KeyEvent.KEYCODE_CHANNEL_UP, 0, false))
-        assertNull(std.actionFor(KeyEvent.KEYCODE_CHANNEL_DOWN, 0, false))
+        assertEquals(RemoteAction.ChannelUp, std.actionFor(KeyEvent.KEYCODE_CHANNEL_UP, 0, false))
+        assertEquals(RemoteAction.ChannelUp, std.actionFor(KeyEvent.KEYCODE_MEDIA_NEXT, 0, false))
+        assertEquals(RemoteAction.ChannelUp, std.actionFor(KeyEvent.KEYCODE_PAGE_UP, 0, false))
+        assertEquals(RemoteAction.ChannelDown, std.actionFor(KeyEvent.KEYCODE_CHANNEL_DOWN, 0, false))
+        assertEquals(RemoteAction.ChannelDown, std.actionFor(KeyEvent.KEYCODE_MEDIA_PREVIOUS, 0, false))
+        assertEquals(RemoteAction.ChannelDown, std.actionFor(KeyEvent.KEYCODE_PAGE_DOWN, 0, false))
+        assertEquals(RemoteAction.ChannelList, std.actionFor(KeyEvent.KEYCODE_DPAD_LEFT, 0, false))
+        assertEquals(RemoteAction.Options, std.actionFor(KeyEvent.KEYCODE_DPAD_RIGHT, 0, false))
+        // DirectionUp / DirectionDown stay unmapped by default so upIsNext & replay seek bar run.
+        assertNull(std.actionFor(KeyEvent.KEYCODE_DPAD_UP, 0, false))
+        assertNull(std.actionFor(KeyEvent.KEYCODE_DPAD_DOWN, 0, false))
         assertNull(std.actionFor(KeyEvent.KEYCODE_INFO, 0, false))
         assertNull(std.actionFor(KeyEvent.KEYCODE_5, 0, false))
     }
@@ -55,9 +63,10 @@ class RemoteKeysTest {
     }
 
     @Test fun holdArrowCanTakeAnAction() {
-        val m = done(std.assign(RemoteAction.Options, KeySpec(KeyEvent.KEYCODE_DPAD_RIGHT, hold = true)))
-        assertEquals(RemoteAction.Options, m.actionFor(KeyEvent.KEYCODE_DPAD_RIGHT, 0, true))
-        assertNull(m.actionFor(KeyEvent.KEYCODE_DPAD_RIGHT, 0, false))
+        val m = done(std.assign(RemoteAction.Mute, KeySpec(KeyEvent.KEYCODE_DPAD_RIGHT, hold = true)))
+        assertEquals(RemoteAction.Mute, m.actionFor(KeyEvent.KEYCODE_DPAD_RIGHT, 0, true))
+        // Tap slot stays independent (Options in Standard).
+        assertEquals(RemoteAction.Options, m.actionFor(KeyEvent.KEYCODE_DPAD_RIGHT, 0, false))
     }
 
     // ── Locked keys ──
@@ -68,13 +77,19 @@ class RemoteKeysTest {
         assertEquals(AssignResult.Locked, std.assign(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_ESCAPE)))
     }
 
-    @Test fun okAndArrowTapsAreLocked() {
-        for (code in listOf(
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-        )) {
+    @Test fun okTapIsLockedAndArrowTapsAreCustomisable() {
+        for (code in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
             assertEquals(AssignResult.Locked, std.assign(RemoteAction.Mute, KeySpec.of(code, 0)))
         }
+        // Up/Down default unmapped (upIsNext / replay seek bar) and can be assigned as single press.
+        val m = done(std.assign(RemoteAction.Mute, KeySpec(KeyEvent.KEYCODE_DPAD_UP)))
+        assertEquals(RemoteAction.Mute, m.actionFor(KeyEvent.KEYCODE_DPAD_UP, 0, false))
+        val m2 = done(m.assign(RemoteAction.PreviousChannel, KeySpec(KeyEvent.KEYCODE_DPAD_DOWN)))
+        assertEquals(RemoteAction.PreviousChannel, m2.actionFor(KeyEvent.KEYCODE_DPAD_DOWN, 0, false))
+        // Left/Right can be reassigned from ChannelList/Options with replace = true.
+        assertEquals(AssignResult.Conflict(RemoteAction.ChannelList), std.assign(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_DPAD_LEFT)))
+        val m3 = done(std.assign(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_DPAD_LEFT), replace = true))
+        assertEquals(RemoteAction.Guide, m3.actionFor(KeyEvent.KEYCODE_DPAD_LEFT, 0, false))
     }
 
     @Test fun systemKeysAreNeverTaken() {
@@ -84,9 +99,13 @@ class RemoteKeysTest {
     }
 
     @Test fun lockedSlotsInStoredJsonAreDropped() {
-        val m = RemoteKeyMap.fromJson("""{"mute":[{"code":4,"scan":0,"hold":false},{"code":19,"scan":0,"hold":false},{"code":19,"scan":0,"hold":true}]}""")!!
-        assertEquals(listOf(KeySpec(KeyEvent.KEYCODE_DPAD_UP, hold = true)), m.keysFor(RemoteAction.Mute))
+        val m = RemoteKeyMap.fromJson("""{"mute":[{"code":4,"scan":0,"hold":false},{"code":23,"scan":0,"hold":false},{"code":19,"scan":0,"hold":false},{"code":19,"scan":0,"hold":true}]}""")!!
+        assertEquals(
+            listOf(KeySpec(KeyEvent.KEYCODE_DPAD_UP, hold = false), KeySpec(KeyEvent.KEYCODE_DPAD_UP, hold = true)),
+            m.keysFor(RemoteAction.Mute),
+        )
         assertNull(m.actionFor(KeyEvent.KEYCODE_BACK, 0, false))
+        assertNull(m.actionFor(KeyEvent.KEYCODE_DPAD_CENTER, 0, false))
     }
 
     // ── Conflicts ──
@@ -182,5 +201,45 @@ class RemoteKeysTest {
         assertEquals(UiText.of(R.string.remote_key_button, 500), KeySpec.of(KeyEvent.KEYCODE_UNKNOWN, 500).label)
         assertEquals(UiText.of(R.string.remote_key_number, 7), RemoteKeys.buttonLabel(KeyEvent.KEYCODE_7))
         assertEquals(UiText.raw("F3"), RemoteKeys.buttonLabel(KeyEvent.KEYCODE_F3))
+    }
+
+    // ── Single-button editing helpers ──
+
+    @Test fun removeDeletesOnlyThatSlot() {
+        val m = std.remove(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_PROG_RED))
+        assertEquals(listOf(KeySpec(KeyEvent.KEYCODE_GUIDE)), m.keysFor(RemoteAction.Guide))
+        assertNull(m.actionFor(KeyEvent.KEYCODE_PROG_RED, 0, false))
+        assertEquals(RemoteAction.Guide, m.actionFor(KeyEvent.KEYCODE_GUIDE, 0, false))
+    }
+
+    @Test fun toggleHoldSwitchesModeAndChecksConflictsAndLocks() {
+        val toggled = done(std.toggleHold(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_PROG_RED)))
+        assertEquals(RemoteAction.Guide, toggled.actionFor(KeyEvent.KEYCODE_PROG_RED, 0, true))
+        assertNull(toggled.actionFor(KeyEvent.KEYCODE_PROG_RED, 0, false))
+
+        // Locked tap (OK) cannot be toggled from Hold to single press, while arrows can.
+        assertEquals(AssignResult.Locked, std.toggleHold(RemoteAction.QuickMenu, KeySpec(KeyEvent.KEYCODE_DPAD_CENTER, hold = true)))
+        val withArrowHold = done(std.assign(RemoteAction.Options, KeySpec(KeyEvent.KEYCODE_DPAD_UP, hold = true)))
+        val toggledArrow = done(withArrowHold.toggleHold(RemoteAction.Options, KeySpec(KeyEvent.KEYCODE_DPAD_UP, hold = true)))
+        assertEquals(RemoteAction.Options, toggledArrow.actionFor(KeyEvent.KEYCODE_DPAD_UP, 0, false))
+        assertNull(toggledArrow.actionFor(KeyEvent.KEYCODE_DPAD_UP, 0, true))
+
+        // Conflict when the opposite slot belongs to another action.
+        val withHold = done(std.assign(RemoteAction.Mute, KeySpec(KeyEvent.KEYCODE_PROG_RED, hold = true)))
+        assertEquals(
+            AssignResult.Conflict(RemoteAction.Mute),
+            withHold.toggleHold(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_PROG_RED)),
+        )
+        val replaced = done(withHold.toggleHold(RemoteAction.Guide, KeySpec(KeyEvent.KEYCODE_PROG_RED), replace = true))
+        assertEquals(RemoteAction.Guide, replaced.actionFor(KeyEvent.KEYCODE_PROG_RED, 0, true))
+        assertTrue(replaced.keysFor(RemoteAction.Mute).isEmpty())
+    }
+
+    @Test fun resetActionRestoresDefaultsAndClearsConflicts() {
+        // Move Red button from Guide to Mute, then reset Guide.
+        val m = done(std.assign(RemoteAction.Mute, KeySpec(KeyEvent.KEYCODE_PROG_RED), replace = true))
+        val reset = m.resetAction(RemoteAction.Guide)
+        assertEquals(std.keysFor(RemoteAction.Guide), reset.keysFor(RemoteAction.Guide))
+        assertTrue(reset.keysFor(RemoteAction.Mute).isEmpty())
     }
 }

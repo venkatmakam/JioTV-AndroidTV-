@@ -252,6 +252,33 @@ internal fun TvOverlays(ui: PlayerUi, d: OverlayData) {
     }
 }
 
+/** Crisp replay clock icon for Catch-up shortcut chip. */
+private val CatchupClockIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "CatchupClock",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.White)
+        // Simple rewind / replay triangles (crisp at small sizes, no extended icons dependency).
+        fun tri(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+            addPath(
+                pathData = listOf(
+                    androidx.compose.ui.graphics.vector.PathNode.MoveTo(x1, y1),
+                    androidx.compose.ui.graphics.vector.PathNode.LineTo(x2, y2),
+                    androidx.compose.ui.graphics.vector.PathNode.LineTo(x3, y3),
+                    androidx.compose.ui.graphics.vector.PathNode.Close,
+                ),
+                fill = fill,
+            )
+        }
+        tri(11f, 6f, 3f, 12f, 11f, 18f)
+        tri(20f, 6f, 12f, 12f, 20f, 18f)
+    }.build()
+}
+
 /** Crisp 2×2 grid icon for Multiscreen (no material-icons-extended dependency needed). */
 private val MultiscreenGridIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
     androidx.compose.ui.graphics.vector.ImageVector.Builder(
@@ -339,12 +366,14 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
             side = 56.dp, main = 72.dp, gap = 48.dp,
             playFocus = playFr,
             downFocus = downFromCentre,
+            rightDownFocus = if (ts.hasLiveButton) liveFr else downFromCentre,
             onPlayFocus = { f ->
                 if (f) ui.focusedControl = ControlFocus.Play
                 else if (ui.focusedControl == ControlFocus.Play) ui.focusedControl = ControlFocus.None
             },
         )
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 48.dp)) {
+            val epgNow = d.playing?.let { rememberNowNext(d.epg, it.id, always = true)?.now }
             SeekRow(
                 ts, act, onInteract = bump,
                 barFocus = barFr, liveFocus = liveFr, upFocus = playFr, downFocus = shortcutFr,
@@ -352,6 +381,8 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
                     if (f) ui.focusedControl = ControlFocus.Bar
                     else if (ui.focusedControl == ControlFocus.Bar) ui.focusedControl = ControlFocus.None
                 },
+                epgNow = epgNow,
+                uniform = true,
             )
             Spacer(Modifier.height(10.dp))
             // Colorful shortcut icon bar directly above the programme info card.
@@ -378,6 +409,18 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
                     onFocus = bump,
                     modifier = upMod,
                 )
+                val hasCatchup = d.playing?.let { it.isCatchup || it.catchupSource.isNotBlank() } == true
+                if (hasCatchup) {
+                    ShortcutChip(
+                        icon = CatchupClockIcon,
+                        label = stringResource(R.string.player_catchup),
+                        accent = Color(0xFFF43F5E),
+                        active = LocalReplay.current != null,
+                        onClick = { act.openCatchup() },
+                        onFocus = bump,
+                        modifier = upMod,
+                    )
+                }
                 ShortcutChip(
                     icon = MultiscreenGridIcon,
                     label = multiLabel,
@@ -408,10 +451,10 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
                     accent = Color(0xFF2DD4BF),
                     onClick = { act.openSettings() },
                     onFocus = bump,
-                    modifier = upMod,
+                    modifier = Modifier.focusProperties { up = if (ts.hasLiveButton) liveFr else upFromShortcuts },
                 )
             }
-            d.playing?.let { EpgStrap(it, d.epg, TvStrap) }
+            d.playing?.let { EpgStrap(it, d.epg, TvStrap, showProgress = false) }
             BottomHint(hints(if (paused && ts.seekable) ControlsPausedHint else ControlsHint))
         }
     }
@@ -545,11 +588,26 @@ internal fun OptionsAndMenu(ui: PlayerUi, d: OverlayData, touch: Boolean, panelW
     val ov = ui.overlay
     Box(Modifier.fillMaxSize()) {
         // Touch: an invisible tap-catcher closes the panel/menu (no scrim is drawn).
-        if (touch && (ov == PlayerOverlay.Options || ov == PlayerOverlay.Menu)) {
+        if (touch && (ov == PlayerOverlay.Options || ov == PlayerOverlay.Menu || ov == PlayerOverlay.Catchup)) {
             Box(
                 Modifier.fillMaxSize().clickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                 ) { ui.overlay = PlayerOverlay.None },
+            )
+        }
+        AnimatedVisibility(
+            visible = ov == PlayerOverlay.Catchup, enter = fadeInFast, exit = fadeOutFast,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            CatchupPanel(
+                channel = d.playing,
+                epg = d.epg,
+                savedReplay = d.model.savedReplay,
+                actions = d.actions,
+                touch = touch,
+                onClose = { ui.overlay = PlayerOverlay.None },
+                modifier = Modifier.width(panelWidth).fillMaxHeight().background(c.s1.copy(alpha = 0.92f))
+                    .padding(start = 24.dp, end = edge, top = 27.dp, bottom = 27.dp),
             )
         }
         AnimatedVisibility(

@@ -58,7 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Which second-level picker / dialog is open. */
-private enum class Sheet { None, Theme, DeviceType, AppLanguage, Accent, ChannelView, BrowserStyle, Multiscreen, StartWith, OpenOnStart, AutoStartPermission, AutoStartNoScreen, Quality, Language, PictureSize, Buffer, FastZap, NumberWait, EpgUrl, PlaylistReload, PlaylistAdd, PlaylistWeb, Update, ConfirmSignOut, ConfirmChangeMethod }
+private enum class Sheet { None, Theme, DeviceType, AppLanguage, Accent, ChannelView, BrowserStyle, Multiscreen, StartWith, OpenOnStart, AutoStartPermission, AutoStartNoScreen, Quality, Language, PictureSize, Buffer, FastZap, NumberWait, RemoteProfile, RemoteReset, EpgUrl, PlaylistReload, PlaylistAdd, PlaylistWeb, Update, ConfirmSignOut, ConfirmChangeMethod }
 
 /**
  * Settings, v2 "Everyday": a plain two-level list. Section labels, then rows of *label + current
@@ -254,6 +254,115 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
     // ─── Rows (built as data so the list stays a flat, keyed LazyColumn) ───
     val backup = rememberFavoritesBackup { id -> mainViewModel.getAllChannels().firstOrNull { it.id == id }?.name }
     val rows: List<SRow> = buildList {
+        val hiddenCats = mainViewModel.categoryPrefs.collectAsState().value.hidden.count { it in categoryGroups || it.startsWith("__") }
+        val hiddenLangsCount = mainViewModel.hiddenLanguages.collectAsState().value.size
+
+        // 1. General: app mode, startup & appearance
+        add(SRow.Section(stringResource(R.string.settings_section_general)))
+        add(SRow.Item("uiMode", stringResource(R.string.settings_mode), value = stringResource(if (simple) R.string.mode_simple else R.string.mode_advanced),
+            description = stringResource(R.string.settings_mode_desc)) {
+            scope.launch { settingsManager.setUiMode(if (simple) SettingsManager.UI_ADVANCED else SettingsManager.UI_SIMPLE) }
+        })
+        add(SRow.Item("start", stringResource(R.string.settings_start), value = stringResource(if (autoplayLastChannel) R.string.settings_start_last else R.string.settings_start_list),
+            description = stringResource(R.string.settings_start_desc)) { sheet = Sheet.StartWith })
+        if (isTv) add(SRow.Item("openOnStart", stringResource(R.string.settings_open_on_start),
+            value = (openOnStartOptions.firstOrNull { it.first == openOnStart } ?: openOnStartOptions.first()).second,
+            description = if (openOnStart != com.fenyx.jtv.AutoStart.OFF && !canAutoOpen)
+                stringResource(R.string.settings_open_on_start_needs, context.packageName)
+            else stringResource(R.string.settings_open_on_start_desc)) { sheet = Sheet.OpenOnStart })
+        add(SRow.Item("appLanguage", stringResource(R.string.settings_app_language),
+            value = appLanguages.firstOrNull { it.first == appLanguageValue }?.second ?: appLanguages[0].second,
+            description = stringResource(R.string.settings_app_language_desc)) { sheet = Sheet.AppLanguage })
+        add(SRow.Item("theme", stringResource(R.string.settings_appearance), value = (themes.firstOrNull { it.first == themeValue } ?: themes.first()).second) { sheet = Sheet.Theme })
+        add(SRow.Item("accent", stringResource(R.string.settings_accent), value = accents.firstOrNull { it.first == accentValue }?.second ?: accents[0].second,
+            description = stringResource(R.string.settings_accent_desc)) { sheet = Sheet.Accent })
+        add(SRow.Item("deviceType", stringResource(R.string.settings_device_type),
+            value = (deviceTypes.firstOrNull { it.first == deviceTypeValue } ?: deviceTypes.first()).second,
+            description = stringResource(R.string.settings_device_type_desc)) { sheet = Sheet.DeviceType })
+
+        // 2. Playback: video, audio & player behavior
+        add(SRow.Section(stringResource(R.string.settings_section_picture_sound)))
+        add(SRow.Item("quality", stringResource(R.string.settings_quality), value = qualities.find { it.first == quality }?.second ?: qualities[0].second) { sheet = Sheet.Quality })
+        val effectiveResizeMode = when (playerResizeMode) { 1 -> 3; 2 -> 4; else -> playerResizeMode }
+        add(SRow.Item("resize", stringResource(R.string.settings_picture_size), value = resizeModes.find { it.first == effectiveResizeMode }?.second ?: stringResource(R.string.settings_size_fit_short)) { sheet = Sheet.PictureSize })
+        add(SRow.Item("language", stringResource(R.string.settings_sound_language), value = languages.find { it.first == language }?.second ?: language,
+            description = stringResource(R.string.settings_sound_language_desc)) { sheet = Sheet.Language })
+        add(SRow.Item("buffer", stringResource(R.string.settings_buffer), value = bufferOptions.find { it.first == playbackBufferSec }?.second
+            ?: pluralStringResource(R.plurals.settings_buffer_seconds, playbackBufferSec, playbackBufferSec),
+            description = stringResource(R.string.settings_buffer_desc)) { sheet = Sheet.Buffer })
+        add(SRow.Item("fastZap", stringResource(R.string.settings_fast_zap),
+            value = (fastZapOptions.firstOrNull { it.first == fastZapMode } ?: fastZapOptions.first()).second,
+            description = stringResource(R.string.settings_fast_zap_desc)) { sheet = Sheet.FastZap })
+        if (Jtv.isTv) add(SRow.Item("browser", stringResource(R.string.settings_browser_style),
+            value = stringResource(if (browserPanel) R.string.settings_browser_panel else R.string.settings_browser_strip),
+            description = stringResource(R.string.settings_browser_style_desc)) { sheet = Sheet.BrowserStyle })
+        if (Jtv.isTv) add(SRow.Item("multiscreen", stringResource(R.string.settings_multiscreen),
+            value = stringResource(if (multiscreenCount == 4) R.string.settings_multiscreen_4 else R.string.settings_multiscreen_2),
+            description = stringResource(R.string.settings_multiscreen_desc)) { sheet = Sheet.Multiscreen })
+        if (showPip) add(SRow.Item("pip", stringResource(R.string.settings_pip), value = onOff(pipOnLeave),
+            description = stringResource(R.string.settings_pip_desc)) { scope.launch { settingsManager.setPipOnLeave(!pipOnLeave) } })
+
+        // 3. Channels: what shows & how it's organized
+        add(SRow.Section(stringResource(R.string.settings_section_channels)))
+        add(SRow.Item("categories", stringResource(R.string.settings_categories),
+            value = if (hiddenCats == 0) stringResource(R.string.categories_all_shown) else stringResource(R.string.categories_n_hidden, hiddenCats),
+            description = stringResource(R.string.settings_categories_desc)) { categoriesScreen = true })
+        add(SRow.Item("channelView", stringResource(R.string.settings_channel_view),
+            value = stringResource(if (channelGrid) R.string.home_view_grid else R.string.home_view_list),
+            description = stringResource(R.string.settings_channel_view_desc)) { sheet = Sheet.ChannelView })
+        add(SRow.Item("channelLanguages", stringResource(R.string.settings_channel_languages),
+            value = if (hiddenLangsCount == 0) stringResource(R.string.channel_languages_all_shown) else stringResource(R.string.channel_languages_n_hidden, hiddenLangsCount),
+            description = stringResource(R.string.settings_channel_languages_desc)) { languagesScreen = true })
+        add(SRow.Item("variants", stringResource(R.string.settings_group_languages), value = onOff(groupLanguageVariants),
+            description = stringResource(R.string.settings_group_languages_desc)) {
+            scope.launch { settingsManager.setGroupLanguageVariants(!groupLanguageVariants) }
+        })
+        add(SRow.Item("notInPlan", stringResource(R.string.settings_hide_not_in_plan), value = onOff(hideNotInPlan),
+            description = stringResource(R.string.settings_hide_not_in_plan_desc)) {
+            scope.launch { settingsManager.setHideNotInPlan(!hideNotInPlan) }
+        })
+        if (!showRemote) {
+            add(SRow.Item("numberWait", stringResource(R.string.settings_number_wait),
+                value = (numberWaitOptions.firstOrNull { it.first == numberWaitMs } ?: numberWaitOptions[1]).second,
+                description = stringResource(R.string.settings_number_wait_desc)) { sheet = Sheet.NumberWait })
+        }
+
+        // 4. Remote: dedicated category (TV or attached keyboard/D-pad)
+        if (showRemote) {
+            add(SRow.Section(stringResource(R.string.settings_section_remote)))
+            add(SRow.Item("remote", stringResource(R.string.settings_remote_customize), value = remoteProfileLabel(remoteMap),
+                description = stringResource(R.string.settings_remote_desc)) { remoteScreen = true })
+            add(SRow.Item("remoteType", stringResource(R.string.remote_type), value = remoteProfileLabel(remoteMap),
+                description = stringResource(remoteMap.matchingProfile()?.descriptionRes ?: R.string.remote_profile_custom_desc)) { sheet = Sheet.RemoteProfile })
+            add(SRow.Item("numberWait", stringResource(R.string.settings_number_wait),
+                value = (numberWaitOptions.firstOrNull { it.first == numberWaitMs } ?: numberWaitOptions[1]).second,
+                description = stringResource(R.string.settings_number_wait_desc)) { sheet = Sheet.NumberWait })
+            add(SRow.Item("remoteReset", stringResource(R.string.remote_reset), value = "",
+                description = stringResource(com.fenyx.jtv.data.RemoteProfile.Standard.labelRes)) { sheet = Sheet.RemoteReset })
+        }
+
+        // 5. Programme guide
+        val showGuide = jioEnabled || playlists.isNotEmpty()
+        if (showGuide) add(SRow.Section(stringResource(R.string.settings_section_guide)))
+        if (showGuide) add(SRow.Item("epg", stringResource(R.string.settings_section_guide), value = onOff(epgMode),
+            description = stringResource(R.string.settings_guide_desc)) { scope.launch { settingsManager.setEpgMode(!epgMode) } })
+        if (showGuide) add(SRow.Item("epgNowLine", stringResource(R.string.settings_guide_now_line), value = onOff(epgNowLine),
+            description = stringResource(R.string.settings_guide_now_line_desc)) { scope.launch { settingsManager.setEpgNowLine(!epgNowLine) } })
+        if (jioEnabled) add(SRow.Item("epgUrl", stringResource(R.string.settings_guide_source), value = stringResource(R.string.settings_change), description = epgUrl) { sheet = Sheet.EpgUrl })
+        if (showGuide) add(SRow.Item("epgRefresh", stringResource(R.string.settings_guide_update), value = stringResource(when (epgSyncStatus) {
+            EpgSyncStatus.IDLE -> R.string.settings_guide_status_idle
+            EpgSyncStatus.DOWNLOADING -> R.string.settings_guide_status_downloading
+            EpgSyncStatus.EXTRACTING -> R.string.settings_guide_status_extracting
+            EpgSyncStatus.PARSING -> R.string.settings_guide_status_parsing
+            EpgSyncStatus.COMPLETED -> R.string.common_done
+            EpgSyncStatus.ERROR -> R.string.settings_guide_status_error
+        })) {
+            if (epgSyncStatus == EpgSyncStatus.IDLE || epgSyncStatus == EpgSyncStatus.COMPLETED || epgSyncStatus == EpgSyncStatus.ERROR) {
+                mainViewModel.fetchEpg(forceRefresh = true)
+            }
+        })
+
+        // 6. Playlists (content sources)
         add(SRow.Section(stringResource(R.string.playlists_section)))
         add(SRow.Item("jiotv", stringResource(R.string.playlist_jiotv), value = onOff(jioEnabled),
             description = stringResource(if (jioEnabled) R.string.playlist_jiotv_on_desc else R.string.playlist_jiotv_off_desc)) {
@@ -275,112 +384,18 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
                 description = stringResource(if (p.isXtream) R.string.playlist_kind_xtream else R.string.playlist_kind_m3u) +
                     host.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() + epgTag) { editingPlaylist = p })
         }
+        if (playlists.size < com.fenyx.jtv.data.Playlist.MAX) {
+            add(SRow.Item("plAdd", stringResource(R.string.playlist_add), value = "", description = stringResource(R.string.playlist_add_desc)) { sheet = Sheet.PlaylistAdd })
+            add(SRow.Item("plWeb", stringResource(R.string.playlist_web), value = "", description = stringResource(R.string.playlist_web_desc)) { sheet = Sheet.PlaylistWeb })
+        }
         if (playlists.isNotEmpty()) {
             add(SRow.Item("plReload", stringResource(R.string.playlist_reload),
                 value = (playlistReloadOptions.firstOrNull { it.first == playlistReloadMin } ?: playlistReloadOptions[0]).second,
                 description = stringResource(R.string.playlist_reload_desc)) { sheet = Sheet.PlaylistReload })
         }
-        if (playlists.size < com.fenyx.jtv.data.Playlist.MAX) {
-            add(SRow.Item("plAdd", stringResource(R.string.playlist_add), value = "", description = stringResource(R.string.playlist_add_desc)) { sheet = Sheet.PlaylistAdd })
-            add(SRow.Item("plWeb", stringResource(R.string.playlist_web), value = "", description = stringResource(R.string.playlist_web_desc)) { sheet = Sheet.PlaylistWeb })
-        }
 
-        add(SRow.Section(stringResource(R.string.settings_section_general)))
-        add(SRow.Item("uiMode", stringResource(R.string.settings_mode), value = stringResource(if (simple) R.string.mode_simple else R.string.mode_advanced),
-            description = stringResource(R.string.settings_mode_desc)) {
-            scope.launch { settingsManager.setUiMode(if (simple) SettingsManager.UI_ADVANCED else SettingsManager.UI_SIMPLE) }
-        })
-        add(SRow.Item("theme", stringResource(R.string.settings_appearance), value = (themes.firstOrNull { it.first == themeValue } ?: themes.first()).second) { sheet = Sheet.Theme })
-        add(SRow.Item("deviceType", stringResource(R.string.settings_device_type),
-            value = (deviceTypes.firstOrNull { it.first == deviceTypeValue } ?: deviceTypes.first()).second,
-            description = stringResource(R.string.settings_device_type_desc)) { sheet = Sheet.DeviceType })
-        add(SRow.Item("appLanguage", stringResource(R.string.settings_app_language),
-            value = appLanguages.firstOrNull { it.first == appLanguageValue }?.second ?: appLanguages[0].second,
-            description = stringResource(R.string.settings_app_language_desc)) { sheet = Sheet.AppLanguage })
-        add(SRow.Item("accent", stringResource(R.string.settings_accent), value = accents.firstOrNull { it.first == accentValue }?.second ?: accents[0].second,
-            description = stringResource(R.string.settings_accent_desc)) { sheet = Sheet.Accent })
-        val hiddenCats = mainViewModel.categoryPrefs.collectAsState().value.hidden.count { it in categoryGroups || it.startsWith("__") }
-        add(SRow.Item("categories", stringResource(R.string.settings_categories),
-            value = if (hiddenCats == 0) stringResource(R.string.categories_all_shown) else stringResource(R.string.categories_n_hidden, hiddenCats),
-            description = stringResource(R.string.settings_categories_desc)) { categoriesScreen = true })
-        add(SRow.Item("channelView", stringResource(R.string.settings_channel_view),
-            value = stringResource(if (channelGrid) R.string.home_view_grid else R.string.home_view_list),
-            description = stringResource(R.string.settings_channel_view_desc)) { sheet = Sheet.ChannelView })
-        add(SRow.Item("start", stringResource(R.string.settings_start), value = stringResource(if (autoplayLastChannel) R.string.settings_start_last else R.string.settings_start_list),
-            description = stringResource(R.string.settings_start_desc)) { sheet = Sheet.StartWith })
-        add(SRow.Item("numberWait", stringResource(R.string.settings_number_wait),
-            value = (numberWaitOptions.firstOrNull { it.first == numberWaitMs } ?: numberWaitOptions[1]).second,
-            description = stringResource(R.string.settings_number_wait_desc)) { sheet = Sheet.NumberWait })
-        if (isTv) add(SRow.Item("openOnStart", stringResource(R.string.settings_open_on_start),
-            value = (openOnStartOptions.firstOrNull { it.first == openOnStart } ?: openOnStartOptions.first()).second,
-            description = if (openOnStart != com.fenyx.jtv.AutoStart.OFF && !canAutoOpen)
-                stringResource(R.string.settings_open_on_start_needs, context.packageName)
-            else stringResource(R.string.settings_open_on_start_desc)) { sheet = Sheet.OpenOnStart })
-
-        add(SRow.Section(stringResource(R.string.settings_section_picture_sound)))
-        add(SRow.Item("quality", stringResource(R.string.settings_quality), value = qualities.find { it.first == quality }?.second ?: qualities[0].second) { sheet = Sheet.Quality })
-        add(SRow.Item("language", stringResource(R.string.settings_sound_language), value = languages.find { it.first == language }?.second ?: language,
-            description = stringResource(R.string.settings_sound_language_desc)) { sheet = Sheet.Language })
-        val effectiveResizeMode = when (playerResizeMode) { 1 -> 3; 2 -> 4; else -> playerResizeMode }
-        add(SRow.Item("resize", stringResource(R.string.settings_picture_size), value = resizeModes.find { it.first == effectiveResizeMode }?.second ?: stringResource(R.string.settings_size_fit_short)) { sheet = Sheet.PictureSize })
-        add(SRow.Item("buffer", stringResource(R.string.settings_buffer), value = bufferOptions.find { it.first == playbackBufferSec }?.second
-            ?: pluralStringResource(R.plurals.settings_buffer_seconds, playbackBufferSec, playbackBufferSec),
-            description = stringResource(R.string.settings_buffer_desc)) { sheet = Sheet.Buffer })
-        add(SRow.Item("fastZap", stringResource(R.string.settings_fast_zap),
-            value = (fastZapOptions.firstOrNull { it.first == fastZapMode } ?: fastZapOptions.first()).second,
-            description = stringResource(R.string.settings_fast_zap_desc)) { sheet = Sheet.FastZap })
-        if (Jtv.isTv) add(SRow.Item("browser", stringResource(R.string.settings_browser_style),
-            value = stringResource(if (browserPanel) R.string.settings_browser_panel else R.string.settings_browser_strip),
-            description = stringResource(R.string.settings_browser_style_desc)) { sheet = Sheet.BrowserStyle })
-        if (Jtv.isTv) add(SRow.Item("multiscreen", stringResource(R.string.settings_multiscreen),
-            value = stringResource(if (multiscreenCount == 4) R.string.settings_multiscreen_4 else R.string.settings_multiscreen_2),
-            description = stringResource(R.string.settings_multiscreen_desc)) { sheet = Sheet.Multiscreen })
-        if (showPip) add(SRow.Item("pip", stringResource(R.string.settings_pip), value = onOff(pipOnLeave),
-            description = stringResource(R.string.settings_pip_desc)) { scope.launch { settingsManager.setPipOnLeave(!pipOnLeave) } })
-        if (showRemote) add(SRow.Item("remote", stringResource(R.string.settings_remote), value = remoteProfileLabel(remoteMap),
-            description = stringResource(R.string.settings_remote_desc)) { remoteScreen = true })
-
-        val showGuide = jioEnabled || playlists.isNotEmpty()
-        if (showGuide) add(SRow.Section(stringResource(R.string.settings_section_guide)))
-        if (showGuide) add(SRow.Item("epg", stringResource(R.string.settings_section_guide), value = onOff(epgMode),
-            description = stringResource(R.string.settings_guide_desc)) { scope.launch { settingsManager.setEpgMode(!epgMode) } })
-        if (showGuide) add(SRow.Item("epgNowLine", stringResource(R.string.settings_guide_now_line), value = onOff(epgNowLine),
-            description = stringResource(R.string.settings_guide_now_line_desc)) { scope.launch { settingsManager.setEpgNowLine(!epgNowLine) } })
-        if (jioEnabled) add(SRow.Item("epgUrl", stringResource(R.string.settings_guide_source), value = stringResource(R.string.settings_change), description = epgUrl) { sheet = Sheet.EpgUrl })
-        if (showGuide) add(SRow.Item("epgRefresh", stringResource(R.string.settings_guide_update), value = stringResource(when (epgSyncStatus) {
-            EpgSyncStatus.IDLE -> R.string.settings_guide_status_idle
-            EpgSyncStatus.DOWNLOADING -> R.string.settings_guide_status_downloading
-            EpgSyncStatus.EXTRACTING -> R.string.settings_guide_status_extracting
-            EpgSyncStatus.PARSING -> R.string.settings_guide_status_parsing
-            EpgSyncStatus.COMPLETED -> R.string.common_done
-            EpgSyncStatus.ERROR -> R.string.settings_guide_status_error
-        })) {
-            if (epgSyncStatus == EpgSyncStatus.IDLE || epgSyncStatus == EpgSyncStatus.COMPLETED || epgSyncStatus == EpgSyncStatus.ERROR) {
-                mainViewModel.fetchEpg(forceRefresh = true)
-            }
-        })
-
-        add(SRow.Section(stringResource(R.string.settings_section_channels)))
-        val hiddenLangsCount = mainViewModel.hiddenLanguages.collectAsState().value.size
-        add(SRow.Item("channelLanguages", stringResource(R.string.settings_channel_languages),
-            value = if (hiddenLangsCount == 0) stringResource(R.string.channel_languages_all_shown) else stringResource(R.string.channel_languages_n_hidden, hiddenLangsCount),
-            description = stringResource(R.string.settings_channel_languages_desc)) { languagesScreen = true })
-        add(SRow.Item("variants", stringResource(R.string.settings_group_languages), value = onOff(groupLanguageVariants),
-            description = stringResource(R.string.settings_group_languages_desc)) {
-            scope.launch { settingsManager.setGroupLanguageVariants(!groupLanguageVariants) }
-        })
-        add(SRow.Item("notInPlan", stringResource(R.string.settings_hide_not_in_plan), value = onOff(hideNotInPlan),
-            description = stringResource(R.string.settings_hide_not_in_plan_desc)) {
-            scope.launch { settingsManager.setHideNotInPlan(!hideNotInPlan) }
-        })
-
-        add(SRow.Section(stringResource(R.string.settings_section_backup)))
-        add(SRow.Item("favSave", stringResource(R.string.settings_backup_save), value = stringResource(R.string.common_save),
-            description = stringResource(R.string.settings_backup_save_desc)) { backup.save() })
-        add(SRow.Item("favRestore", stringResource(R.string.settings_backup_restore), value = stringResource(R.string.settings_backup_restore_value),
-            description = stringResource(R.string.settings_backup_restore_desc)) { backup.restore() })
-
-        add(SRow.Section(stringResource(R.string.settings_section_devices)))
+        // 7. Sync & backup (Devices + Backup merged)
+        add(SRow.Section(stringResource(R.string.settings_section_sync_backup)))
         add(SRow.Item("devName", stringResource(R.string.settings_device_name), value = deviceName) { showNameDialog = true })
         add(SRow.Item("devPair", stringResource(R.string.settings_device_pair), value = "",
             description = stringResource(R.string.settings_device_pair_desc)) { showPairFlow = true })
@@ -390,17 +405,12 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         add(SRow.Item("devAuto", stringResource(R.string.settings_device_auto), value = onOff(autoSync),
             description = stringResource(R.string.settings_device_auto_desc)) { com.fenyx.jtv.sync.LanSync.setAutoSync(!autoSync) })
         add(SRow.Item("devNow", stringResource(R.string.settings_device_sync_now), value = syncStatus ?: stringResource(R.string.settings_device_sync)) { com.fenyx.jtv.sync.LanSync.syncNow() })
+        add(SRow.Item("favSave", stringResource(R.string.settings_backup_save), value = stringResource(R.string.common_save),
+            description = stringResource(R.string.settings_backup_save_desc)) { backup.save() })
+        add(SRow.Item("favRestore", stringResource(R.string.settings_backup_restore), value = stringResource(R.string.settings_backup_restore_value),
+            description = stringResource(R.string.settings_backup_restore_desc)) { backup.restore() })
 
-        add(SRow.Section(stringResource(R.string.settings_section_problems)))
-        add(SRow.Item("hw", stringResource(R.string.settings_hw), value = onOff(hwDecoder),
-            description = stringResource(R.string.settings_hw_desc)) {
-            scope.launch { settingsManager.setHardwareDecoder(!hwDecoder) }
-        })
-        add(SRow.Item("tunnel", stringResource(R.string.settings_tunnel), value = onOff(tunneling),
-            description = stringResource(R.string.settings_tunnel_desc)) {
-            scope.launch { settingsManager.setTunneling(!tunneling) }
-        })
-
+        // 8. Account
         if (jioEnabled && signedIn) add(SRow.Section(stringResource(R.string.settings_section_account)))
         // #31: which Jio number this device is signed in with. Known for phone (OTP) sign-ins only.
         if (jioEnabled && signedIn && authMobile.isNotEmpty()) add(SRow.Item("number", stringResource(R.string.settings_number),
@@ -420,20 +430,15 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         }
         if (jioEnabled && signedIn) add(SRow.Item("signout", stringResource(R.string.settings_signout), value = "", description = stringResource(R.string.settings_signout_desc)) { sheet = Sheet.ConfirmSignOut })
 
-        add(SRow.Section(stringResource(R.string.settings_section_about)))
-        add(SRow.Item("version", stringResource(R.string.settings_version), value = if (versionName.isNotEmpty()) versionName else "") { })
-        add(SRow.Item("update", stringResource(R.string.settings_update), value = when {
-            isDownloadingUpdate -> "${(updateDownloadProgress * 100).toInt()}%"
-            isCheckingUpdate -> stringResource(R.string.settings_update_checking)
-            updateAvailable -> stringResource(R.string.settings_update_ready, updateInfo?.versionName ?: "")
-            else -> stringResource(R.string.settings_update_check_now)
-        }, description = when {
-            isDownloadingUpdate -> stringResource(R.string.settings_update_downloading)
-            updateAvailable -> stringResource(R.string.settings_update_available_desc)
-            updateStatusMessage != null -> updateStatusMessage
-            else -> null
-        }) {
-            if (updateAvailable) sheet = Sheet.Update else mainViewModel.checkForUpdates(manual = true)
+        // 9. Troubleshooting
+        add(SRow.Section(stringResource(R.string.settings_section_problems)))
+        add(SRow.Item("hw", stringResource(R.string.settings_hw), value = onOff(hwDecoder),
+            description = stringResource(R.string.settings_hw_desc)) {
+            scope.launch { settingsManager.setHardwareDecoder(!hwDecoder) }
+        })
+        add(SRow.Item("tunnel", stringResource(R.string.settings_tunnel), value = onOff(tunneling),
+            description = stringResource(R.string.settings_tunnel_desc)) {
+            scope.launch { settingsManager.setTunneling(!tunneling) }
         })
         add(SRow.Item("report", reportLabel, value = if (latestReport != null) reportShare else reportNone,
             description = reportMsg ?: if (latestReport != null) reportDesc else null) {
@@ -452,6 +457,23 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
                     reportMsg = reportNoApp
                 }
             }
+        })
+
+        // 10. About
+        add(SRow.Section(stringResource(R.string.settings_section_about)))
+        add(SRow.Item("version", stringResource(R.string.settings_version), value = if (versionName.isNotEmpty()) versionName else "") { })
+        add(SRow.Item("update", stringResource(R.string.settings_update), value = when {
+            isDownloadingUpdate -> "${(updateDownloadProgress * 100).toInt()}%"
+            isCheckingUpdate -> stringResource(R.string.settings_update_checking)
+            updateAvailable -> stringResource(R.string.settings_update_ready, updateInfo?.versionName ?: "")
+            else -> stringResource(R.string.settings_update_check_now)
+        }, description = when {
+            isDownloadingUpdate -> stringResource(R.string.settings_update_downloading)
+            updateAvailable -> stringResource(R.string.settings_update_available_desc)
+            updateStatusMessage != null -> updateStatusMessage
+            else -> null
+        }) {
+            if (updateAvailable) sheet = Sheet.Update else mainViewModel.checkForUpdates(manual = true)
         })
     }.let { all ->
         if (!simple) all
@@ -627,11 +649,8 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
                                 SettingsSection(activeSection.first)
                             }
                             itemsIndexed(activeSection.second, key = { _, r -> r.key }) { i, r ->
-                                val reqMod = when {
-                                    r.key == "remote" -> Modifier.focusRequester(remoteRowFocus)
-                                    i == 0 -> Modifier.focusRequester(detailFirstFocus)
-                                    else -> Modifier
-                                }
+                                val reqMod = (if (i == 0) Modifier.focusRequester(detailFirstFocus) else Modifier)
+                                    .then(if (r.key == "remote") Modifier.focusRequester(remoteRowFocus) else Modifier)
                                 SettingsRow(
                                     label = r.label,
                                     value = r.value,
@@ -761,6 +780,27 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
                 onDismiss = { sheet = Sheet.None })
             Sheet.NumberWait -> PickerDialog(stringResource(R.string.settings_number_wait), numberWaitOptions.map { it.first.toString() to it.second }, numberWaitMs.toString(),
                 onSelect = { v -> scope.launch { settingsManager.setNumberWaitMs(v.toInt()) }; sheet = Sheet.None },
+                onDismiss = { sheet = Sheet.None })
+            Sheet.RemoteProfile -> PickerDialog(
+                stringResource(R.string.remote_type),
+                com.fenyx.jtv.data.RemoteProfile.entries.map { it.id to stringResource(it.labelRes) },
+                remoteMap.matchingProfile()?.id ?: "",
+                onSelect = { id ->
+                    com.fenyx.jtv.data.RemoteProfile.byId(id)?.let { p ->
+                        val m = com.fenyx.jtv.data.RemoteKeys.profile(p)
+                        scope.launch {
+                            if (m.sameAs(com.fenyx.jtv.data.RemoteKeys.Default)) settingsManager.resetRemoteKeyMap()
+                            else settingsManager.setRemoteKeyMap(m)
+                        }
+                    }
+                    sheet = Sheet.None
+                },
+                onDismiss = { sheet = Sheet.None })
+            Sheet.RemoteReset -> ConfirmDialog(
+                title = stringResource(R.string.remote_reset_title),
+                message = stringResource(R.string.remote_reset_message),
+                confirm = stringResource(R.string.remote_reset_confirm),
+                onConfirm = { scope.launch { settingsManager.resetRemoteKeyMap() }; sheet = Sheet.None },
                 onDismiss = { sheet = Sheet.None })
             Sheet.PlaylistReload -> PickerDialog(stringResource(R.string.playlist_reload), playlistReloadOptions.map { it.first.toString() to it.second }, playlistReloadMin.toString(),
                 onSelect = { v -> scope.launch { settingsManager.setPlaylistReloadMin(v.toInt()) }; sheet = Sheet.None },

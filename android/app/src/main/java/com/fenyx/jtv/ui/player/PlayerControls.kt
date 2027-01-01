@@ -266,6 +266,7 @@ internal fun LiveSeekBar(
     modifier: Modifier = Modifier,
     focus: FocusRequester? = null,
     onFocus: (Boolean) -> Unit = {},
+    epgNow: com.fenyx.jtv.data.EpgProgram? = null,
 ) {
     val c = Jtv.colors
     val tv = Jtv.isTv
@@ -285,11 +286,22 @@ internal fun LiveSeekBar(
             .onFocusChanged { focused = it.isFocused; onFocus(it.isFocused) }
             .focusable(enabled = tv)
             .semantics { contentDescription = seekDescription; role = Role.Button }
-            .pointerInput(ts) {
+            .pointerInput(ts, epgNow) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
-                    fun msAt(x: Float) = ((x / size.width).coerceIn(0f, 1f) * ts.spanMs).toLong()
+                    fun msAt(x: Float): Long {
+                        val f = (x / size.width).coerceIn(0f, 1f)
+                        val prog = epgNow
+                        if (prog != null && !ts.vod && !ts.replay && prog.stopMs > prog.startMs) {
+                            val liveNow = System.currentTimeMillis()
+                            val showDur = (prog.stopMs - prog.startMs).coerceAtLeast(1L).toFloat()
+                            val targetWallMs = prog.startMs + (f * showDur).toLong()
+                            val behind = (liveNow - targetWallMs).coerceIn(0L, ts.spanMs)
+                            return (ts.spanMs - behind).coerceIn(0L, ts.spanMs)
+                        }
+                        return (f * ts.spanMs).toLong()
+                    }
                     dragging = true
                     ts.scrubMs = msAt(down.position.x)
                     onInteract()
@@ -315,18 +327,58 @@ internal fun LiveSeekBar(
                 val th = (if (big) 6.dp else 4.dp).toPx()
                 val span = ts.spanMs.coerceAtLeast(1L).toFloat()
                 val scrub = ts.scrubMs
-                val frac = if (scrub == null && !ts.vod && ts.atLive) 1f else ((scrub ?: ts.positionMs) / span).coerceIn(0f, 1f)
-                val bfrac = (ts.bufferedMs / span).coerceIn(frac, 1f)
                 val top = cy - th / 2f
                 val r = CornerRadius(th / 2f, th / 2f)
-                drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(0f, top), Size(w, th), r)
-                if (bfrac > frac) drawRect(Color.White.copy(alpha = 0.5f), Offset(w * frac, top), Size(w * (bfrac - frac), th))
-                drawRoundRect(accent, Offset(0f, top), Size(w * frac, th), r)
-                // Schedule file: a tick where the broadcast is now.
-                val sched = ts.scheduleMs
-                if (ts.vod && sched >= 0) {
-                    val sx = w * (sched / span).coerceIn(0f, 1f)
-                    drawRect(Color.White, Offset(sx - 1.dp.toPx(), cy - th * 1.5f), Size(2.dp.toPx(), th * 3f))
+
+                val prog = epgNow
+                val liveNow = System.currentTimeMillis()
+                val effectiveBehind = when {
+                    scrub != null -> (ts.spanMs - scrub).coerceAtLeast(0L)
+                    !ts.vod && !ts.replay && ts.atLive -> 0L
+                    else -> ts.behindMs
+                }
+                val playWallMs = liveNow - effectiveBehind
+                val useEpg = prog != null && !ts.vod && !ts.replay &&
+                    prog.stopMs > prog.startMs && playWallMs >= prog.startMs && liveNow in prog.startMs..prog.stopMs
+
+                val frac: Float
+                if (useEpg && prog != null) {
+                    val showStart = prog.startMs
+                    val showDur = (prog.stopMs - showStart).coerceAtLeast(1L).toFloat()
+                    val liveFrac = ((liveNow - showStart) / showDur).coerceIn(0f, 1f)
+                    val dvrStartMs = (liveNow - ts.spanMs).coerceAtLeast(showStart)
+                    val dvrStartFrac = ((dvrStartMs - showStart) / showDur).coerceIn(0f, liveFrac)
+                    frac = ((playWallMs - showStart) / showDur).coerceIn(0f, liveFrac)
+                    // 1. Full current-show base track
+                    drawRoundRect(Color.White.copy(alpha = 0.24f), Offset(0f, top), Size(w, th), r)
+                    // 2. DVR rewindable window band (max(showStart, liveNow - span) → liveNow)
+                    if (liveFrac > dvrStartFrac) {
+                        drawRoundRect(
+                            Color.White.copy(alpha = 0.45f),
+                            Offset(w * dvrStartFrac, top),
+                            Size(w * (liveFrac - dvrStartFrac), th),
+                            r,
+                        )
+                    }
+                    // 3. Played / current position fill
+                    if (frac > 0f) drawRoundRect(accent, Offset(0f, top), Size(w * frac, th), r)
+                    // Tick at live edge when rewound behind live
+                    if (frac < liveFrac - 0.005f) {
+                        val lx = w * liveFrac
+                        drawRect(Color.White, Offset(lx - 1.dp.toPx(), cy - th * 1.5f), Size(2.dp.toPx(), th * 3f))
+                    }
+                } else {
+                    frac = if (scrub == null && !ts.vod && ts.atLive) 1f else ((scrub ?: ts.positionMs) / span).coerceIn(0f, 1f)
+                    val bfrac = (ts.bufferedMs / span).coerceIn(frac, 1f)
+                    drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(0f, top), Size(w, th), r)
+                    if (bfrac > frac) drawRect(Color.White.copy(alpha = 0.5f), Offset(w * frac, top), Size(w * (bfrac - frac), th))
+                    drawRoundRect(accent, Offset(0f, top), Size(w * frac, th), r)
+                    // Schedule file: a tick where the broadcast is now.
+                    val sched = ts.scheduleMs
+                    if (ts.vod && sched >= 0) {
+                        val sx = w * (sched / span).coerceIn(0f, 1f)
+                        drawRect(Color.White, Offset(sx - 1.dp.toPx(), cy - th * 1.5f), Size(2.dp.toPx(), th * 3f))
+                    }
                 }
                 val tr = when {
                     dragging -> 11.dp
@@ -343,10 +395,21 @@ internal fun LiveSeekBar(
         val scrub = ts.scrubMs
         if (scrub != null) {
             val span = ts.spanMs.coerceAtLeast(1L)
+            val behind = (span - scrub).coerceAtLeast(0L)
+            val prog = epgNow
+            val liveNow = System.currentTimeMillis()
+            val playWallMs = liveNow - behind
+            val tipFrac = if (prog != null && !ts.vod && !ts.replay &&
+                prog.stopMs > prog.startMs && playWallMs >= prog.startMs && liveNow in prog.startMs..prog.stopMs
+            ) {
+                ((playWallMs - prog.startMs).toFloat() / (prog.stopMs - prog.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+            } else {
+                (scrub.toFloat() / span).coerceIn(0f, 1f)
+            }
             val label = when {
                 ts.vod -> formatClock(scrub)
-                span - scrub < LiveToleranceMs -> liveLabel
-                else -> formatBehind(span - scrub)
+                behind < LiveToleranceMs -> liveLabel
+                else -> formatBehind(behind)
             }
             val labelW = remember { intArrayOf(0) }
             Box(
@@ -354,7 +417,7 @@ internal fun LiveSeekBar(
                     .align(Alignment.TopStart)
                     .onSizeChanged { labelW[0] = it.width }
                     .offset {
-                        val x = (widthPx[0] * (scrub.toFloat() / span)).toInt() - labelW[0] / 2
+                        val x = (widthPx[0] * tipFrac).toInt() - labelW[0] / 2
                         IntOffset(x.coerceIn(0, (widthPx[0] - labelW[0]).coerceAtLeast(0)), -(40.dp.roundToPx()))
                     }
                     .clip(RoundedCornerShape(6.dp))
@@ -365,6 +428,31 @@ internal fun LiveSeekBar(
             }
         }
     }
+}
+
+/** Read-only bar shown in the same slot on non-seekable live streams (EPG show progress, no thumb). */
+@Composable
+private fun ReadOnlyLiveBar(epgNow: com.fenyx.jtv.data.EpgProgram?, modifier: Modifier = Modifier) {
+    val accent = Jtv.colors.acc
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(if (Jtv.isTv) 32.dp else 24.dp)
+            .drawBehind {
+                val w = size.width
+                val th = 4.dp.toPx()
+                val top = (size.height - th) / 2f
+                val r = CornerRadius(th / 2f, th / 2f)
+                drawRoundRect(Color.White.copy(alpha = 0.24f), Offset(0f, top), Size(w, th), r)
+                val frac = if (epgNow != null && epgNow.stopMs > epgNow.startMs) {
+                    val now = System.currentTimeMillis()
+                    ((now - epgNow.startMs).toFloat() / (epgNow.stopMs - epgNow.startMs)).coerceIn(0f, 1f)
+                } else 0f
+                if (frac > 0f) {
+                    drawRoundRect(accent.copy(alpha = 0.85f), Offset(0f, top), Size(w * frac, th), r)
+                }
+            },
+    )
 }
 
 /** "−02:35" next to the bar; nothing while live. Recomposes at most once a second. */
@@ -477,12 +565,14 @@ internal fun SeekRow(
     upFocus: FocusRequester? = null,
     downFocus: FocusRequester? = null,
     onBarFocus: (Boolean) -> Unit = {},
+    epgNow: com.fenyx.jtv.data.EpgProgram? = null,
+    uniform: Boolean = false,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     var barFocused by remember { mutableStateOf(false) }
-    // TV: a quiet bar stays focusable (Down still reaches it) but invisible until focused.
-    // Touch: a quiet bar isn't there at all, so a stray tap can't seek.
-    val quiet = ts.barQuiet && !barFocused
+    // Uniform mode (TV OK Controls): always show the single bar slot (never invisible).
+    // Legacy mode (phone/tablet): keep the quiet live bar hidden until paused/behind.
+    val quiet = !uniform && ts.barQuiet && !barFocused
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (ts.seekable && !(quiet && !Jtv.isTv)) {
             LiveSeekBar(
@@ -491,13 +581,18 @@ internal fun SeekRow(
                     if (upFocus != null || liveFocus != null || downFocus != null) Modifier.focusProperties {
                         upFocus?.let { up = it }
                         (downFocus ?: liveFocus)?.let { down = it }
+                        if (ts.hasLiveButton && liveFocus != null) right = liveFocus
                     } else Modifier,
                 ),
                 focus = barFocus, onFocus = { barFocused = it; onBarFocus(it) },
+                epgNow = if (uniform) epgNow else null,
             )
             Spacer(Modifier.width(10.dp))
             if (!quiet) BehindTime(ts)
             Spacer(Modifier.width(8.dp))
+        } else if (uniform) {
+            ReadOnlyLiveBar(epgNow, Modifier.weight(1f))
+            Spacer(Modifier.width(10.dp))
         } else {
             Spacer(Modifier.weight(1f))
         }
@@ -507,9 +602,10 @@ internal fun SeekRow(
                 modifier = Modifier
                     .then(if (liveFocus != null) Modifier.focusRequester(liveFocus) else Modifier)
                     .then(
-                        if (upFocus != null || downFocus != null) Modifier.focusProperties {
+                        if (upFocus != null || downFocus != null || (ts.seekable && barFocus != null)) Modifier.focusProperties {
                             upFocus?.let { up = it }
                             downFocus?.let { down = it }
+                            if (ts.seekable && barFocus != null) left = barFocus
                         } else Modifier,
                     ),
             )
@@ -534,12 +630,17 @@ internal fun CentreControls(
     playFocus: FocusRequester? = null,
     upFocus: FocusRequester? = null,
     downFocus: FocusRequester? = null,
+    rightDownFocus: FocusRequester? = null,
     onPlayFocus: (Boolean) -> Unit = {},
 ) {
     val c = Jtv.colors
     val vert = if (upFocus != null || downFocus != null) Modifier.focusProperties {
         upFocus?.let { up = it }
         downFocus?.let { down = it }
+    } else Modifier
+    val nextVert = if (upFocus != null || rightDownFocus != null || downFocus != null) Modifier.focusProperties {
+        upFocus?.let { up = it }
+        (rightDownFocus ?: downFocus)?.let { down = it }
     } else Modifier
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
         OverVideoIcon(PlayerIcons.SkipPrevious, stringResource(R.string.player_previous_channel), { actions.zap(-1) }, vert,
@@ -556,7 +657,7 @@ internal fun CentreControls(
                 size = main, iconSize = main * 0.53f,
             )
         }
-        OverVideoIcon(PlayerIcons.SkipNext, stringResource(R.string.player_next_channel), { actions.zap(1) }, vert,
+        OverVideoIcon(PlayerIcons.SkipNext, stringResource(R.string.player_next_channel), { actions.zap(1) }, nextVert,
             size = side, iconSize = side * 0.54f)
     }
 }

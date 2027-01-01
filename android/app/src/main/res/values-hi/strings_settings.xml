@@ -2,12 +2,15 @@
 <resources>
     <!-- ───── Settings: sections ───── -->
     <string name="settings_section_general">सामान्य</string>
-    <string name="settings_section_picture_sound">पिक्चर और आवाज़</string>
+    <string name="settings_section_picture_sound">प्लेबैक</string>
+    <string name="settings_section_remote">रिमोट</string>
+    <string name="settings_remote_customize">रिमोट बटन बदलें</string>
     <string name="settings_section_guide">प्रोग्राम गाइड</string>
     <string name="settings_section_channels">चैनल</string>
+    <string name="settings_section_sync_backup">सिंक और बैकअप</string>
     <string name="settings_section_backup">बैकअप</string>
     <string name="settings_section_devices">डिवाइस</string>
-    <string name="settings_section_problems">अगर पिक्चर में दिक्कत हो</string>
+    <string name="settings_section_problems">समस्या निवारण</string>
     <string name="settings_section_account">अकाउंट</string>
     <string name="settings_section_about">ऐप के बारे में</string>
 
@@ -248,7 +251,7 @@
     <string name="remote_reset">पहले जैसा करें</string>
     <string name="remote_section_actions">हर काम के बटन</string>
     <string name="remote_not_set">सेट नहीं</string>
-    <string name="remote_note">वापस, OK और तीर वाले बटन का काम नहीं बदलता। रिमोट के प्रकार वाले प्रोफ़ाइल OK को दबाकर रखने का काम अब भी दे सकते हैं। आवाज़ के बटन और गेम कंट्रोलर के बटन पर भी काम सेट कर सकते हैं; बिना काम वाला आवाज़ का बटन आवाज़ ही बदलेगा।</string>
+    <string name="remote_note">वापस बटन का काम नहीं बदलता, और OK का सिंगल प्रेस बना रहता है (होल्ड OK पर काम सेट कर सकते हैं)। देखते समय तीर के बटन सिंगल प्रेस या होल्ड के रूप में बदल सकते हैं; मेन्यू और लिस्ट में वे नेविगेशन ही करेंगे। बदलने तक ऊपर/नीचे तीर डिफ़ॉल्ट सेटिंग से चलेंगे। आवाज़ और गेम कंट्रोलर बटन पर भी काम सेट कर सकते हैं।</string>
     <string name="remote_hint_back">वापस जाएँ</string>
     <string name="remote_reset_title">रिमोट के बटन पहले जैसे करें?</string>
     <string name="remote_reset_message">हर बटन सामान्य Android TV रिमोट जैसा हो जाएगा।</string>
@@ -264,12 +267,43 @@
     <string name="remote_no_button">अभी कोई बटन नहीं</string>
     <string name="remote_now">अभी: %s</string>
     <string name="remote_remove">बटन हटाएँ</string>
+    <string name="remote_section_setup">सेटअप</string>
+    <string name="remote_group_quick_channels">त्वरित और चैनल</string>
+    <string name="remote_group_playback">प्लेबैक</string>
+    <string name="remote_group_audio_picture">आवाज़ और पिक्चर</string>
+    <string name="remote_single_press">एक बार दबाएँ</string>
+    <string name="remote_hold_short">दबाकर रखें</string>
+    <string name="remote_hold_toggle">दबाकर रखें (लॉन्ग प्रेस)</string>
+    <string name="remote_hold_state_on">चालू</string>
+    <string name="remote_hold_state_off">बंद</string>
+    <string name="remote_hold_chip">होल्ड: %s</string>
+    <string name="remote_hold_toggle_desc">बंद = एक बार दबाएँ · चालू = दबाकर रखने पर काम करे</string>
+    <string name="remote_hold_locked_desc">OK पर यह हमेशा चालू रहता है ताकि चुनने का काम चलता रहे।</string>
+    <string name="remote_add_button">बटन जोड़ें</string>
+    <string name="remote_remove_one">हटाएँ</string>
+    <string name="remote_reset_action">इसे पहले जैसा करें</string>
+    <string name="remote_try_again">फिर दबाएँ</string>
+    <string name="remote_listen_hint">वापस बटन से रद्द होगा। OK होल्ड के रूप में जुड़ सकता है। तीर के बटन देखते समय सिंगल प्रेस या होल्ड दोनों के रूप में काम करते हैं।</string>
+    <string name="remote_detected">मिला बटन</string>
+    <string name="remote_already_here">इस काम में यह बटन पहले से लगा है।</string>
+    <string name="remote_conflict_inline">यह \"%s\" के लिए लगा है। सेव करने पर यहाँ आ जाएगा।</string>
+    <string name="remote_profile_custom_desc">आपने प्रीसेट से एक या ज़्यादा बटन बदले हैं।</string>
+    <string name="remote_hint_edit">बदलें</string>
+    <string name="remote_hint_actions">काम</string>
+    <plurals name="remote_button_count">
+        <item quantity="one">%d बटन लगा है</item>
+        <item quantity="other">%d बटन लगे हैं</item>
+    </plurals>
 
     <!-- Remote actions -->
+    <string name="remote_action_controls">प्लेयर कंट्रोल (शॉर्टकट)</string>
+    <string name="remote_default_badge">डिफ़ॉल्ट</string>
+    <string name="remote_controls_default_desc">एक बार दबाएँ · पसंदीदा डिफ़ॉल्ट। नीचे और बटन भी जोड़ सकते हैं।</string>
     <string name="remote_action_quick_menu">क्विक मेन्यू</string>
     <string name="remote_action_options">प्लेयर के विकल्प</string>
     <string name="remote_action_favourite">फ़ेवरेट चालू या बंद</string>
     <string name="remote_action_guide">प्रोग्राम गाइड</string>
+    <string name="remote_action_catchup">कैच-अप शो</string>
     <string name="remote_action_channel_list">चैनल लिस्ट</string>
     <string name="remote_action_channel_up">अगला चैनल</string>
     <string name="remote_action_channel_down">पिछला चैनल</string>

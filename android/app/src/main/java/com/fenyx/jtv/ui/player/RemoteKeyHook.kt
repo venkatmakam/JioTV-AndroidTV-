@@ -35,8 +35,8 @@ internal class RemoteKeyHook(private val scope: CoroutineScope, private val view
     fun holdOkAction(): RemoteAction? = map.actionFor(KeyEvent.KEYCODE_DPAD_CENTER, 0, hold = true)
 
     /**
-     * [lockedHoldAllowed]: hold slots of the arrows only apply on the plain picture (clean / banner);
-     * in lists, panels and while seeking the arrows just move.
+     * [lockedHoldAllowed]: custom arrow mappings (both tap and hold) only apply on the plain
+     * picture (clean / banner); in lists, panels, error cards and while seeking the arrows just move.
      */
     fun handle(ev: KeyEvent, lockedHoldAllowed: Boolean, perform: (RemoteAction) -> Unit): Boolean? {
         if (replaying) return null
@@ -44,8 +44,9 @@ internal class RemoteKeyHook(private val scope: CoroutineScope, private val view
         if (RemoteKeys.isOk(code) || RemoteKeys.isBack(code) || RemoteKeys.isSystem(code)) return null
         val tapSpec = KeySpec.of(code, ev.scanCode)
         val arrow = RemoteKeys.isArrow(code)
-        val holdAct = if (arrow && !lockedHoldAllowed) null else map.actionFor(tapSpec.copy(hold = true))
-        val tapAct = map.actionFor(tapSpec)
+        val allowArrowCustom = !arrow || lockedHoldAllowed
+        val holdAct = if (!allowArrowCustom) null else map.actionFor(tapSpec.copy(hold = true))
+        val tapAct = if (!allowArrowCustom) null else map.actionFor(tapSpec)
         val mine = pending?.sameButton(tapSpec) == true
 
         when (ev.action) {

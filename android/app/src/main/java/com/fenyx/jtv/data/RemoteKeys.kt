@@ -13,14 +13,18 @@ import com.fenyx.jtv.i18n.UiText
  * ([KeySpec.code], with [KeySpec.scan] as the fallback for remotes that send KEYCODE_UNKNOWN) plus
  * whether it is a tap or a hold (long press): "Hold Right" is its own slot, separate from "Right".
  *
- * Locked: Back never takes an action (so nobody gets stuck). OK and the arrows keep their tap meaning;
- * only their hold slot can be given an action. System keys (Home, power, volume) are never recorded.
+ * Locked: Back never takes an action (so nobody gets stuck). OK keeps its tap meaning; only its hold
+ * slot can be given an action. Arrow keys can be customised as either single press or hold (and only
+ * apply on the plain picture, so navigation inside menus/panels/lists keeps working). System keys
+ * (Home, power, app switch) are never recorded.
  */
 enum class RemoteAction(val id: String, @StringRes val labelRes: Int) {
+    Controls("controls", R.string.remote_action_controls),
     QuickMenu("quick_menu", R.string.remote_action_quick_menu),
     Options("options", R.string.remote_action_options),
     Favourite("favourite", R.string.remote_action_favourite),
     Guide("guide", R.string.remote_action_guide),
+    Catchup("catchup", R.string.remote_action_catchup),
     ChannelList("channel_list", R.string.remote_action_channel_list),
     ChannelUp("channel_up", R.string.remote_action_channel_up),
     ChannelDown("channel_down", R.string.remote_action_channel_down),
@@ -128,6 +132,37 @@ class RemoteKeyMap(bindings: Map<RemoteAction, List<KeySpec>>) {
 
     fun clear(action: RemoteAction): RemoteKeyMap = RemoteKeyMap(bindings + (action to emptyList()))
 
+    /** Removes one button slot from [action], leaving its other buttons unchanged. */
+    fun remove(action: RemoteAction, spec: KeySpec): RemoteKeyMap =
+        RemoteKeyMap(bindings + (action to keysFor(action).filterNot { it.sameSlot(spec) }))
+
+    /** Switches [spec] on [action] between single press and hold, checking locks and conflicts. */
+    fun toggleHold(action: RemoteAction, spec: KeySpec, replace: Boolean = false): AssignResult {
+        val nextSpec = spec.copy(hold = !spec.hold)
+        if (RemoteKeys.isSystem(nextSpec.code)) return AssignResult.SystemKey
+        if (RemoteKeys.isLockedSlot(nextSpec)) return AssignResult.Locked
+        val owner = ownerOf(nextSpec)
+        if (owner == action) return AssignResult.AlreadySet
+        if (owner != null && !replace) return AssignResult.Conflict(owner)
+        val next = bindings.mapValues { (a, ks) ->
+            when (a) {
+                action -> ks.map { if (it.sameSlot(spec)) nextSpec else it }
+                owner -> ks.filterNot { it.sameSlot(nextSpec) }
+                else -> ks
+            }
+        }
+        return AssignResult.Done(RemoteKeyMap(next))
+    }
+
+    /** Resets only [action] to its bindings in [to] (default: Standard profile), freeing any conflicting slots. */
+    fun resetAction(action: RemoteAction, to: RemoteKeyMap = RemoteKeys.Default): RemoteKeyMap {
+        val defaults = to.keysFor(action)
+        val next = bindings.mapValues { (a, ks) ->
+            if (a == action) defaults else ks.filterNot { k -> defaults.any { d -> d.sameSlot(k) } }
+        }
+        return RemoteKeyMap(next)
+    }
+
     /** Same bindings, ignoring order. */
     fun sameAs(o: RemoteKeyMap): Boolean = RemoteAction.entries.all { a -> keysFor(a).toSet() == o.keysFor(a).toSet() }
 
@@ -197,10 +232,10 @@ object RemoteKeys {
     fun isBack(code: Int) = code in BACK
     fun isSystem(code: Int) = code in SYSTEM
 
-    /** OK and the arrows: the tap keeps its job, the hold slot is free. */
-    fun isLockedTap(code: Int) = isOk(code) || isArrow(code)
+    /** OK keeps its tap meaning; only its hold slot can take an action. */
+    fun isLockedTap(code: Int) = isOk(code)
 
-    /** A slot that can never take an action: Back (tap or hold), or a tap on OK / an arrow. */
+    /** A slot that can never take an action: Back (tap or hold), or a tap on OK. */
     fun isLockedSlot(spec: KeySpec) = isBack(spec.code) || (!spec.hold && isLockedTap(spec.code))
 
     fun buttonLabel(code: Int, scan: Int = 0): UiText =
@@ -277,7 +312,19 @@ object RemoteKeys {
         when (p) {
             RemoteProfile.Standard -> mapOf(
                 RemoteAction.QuickMenu to listOf(tap(KeyEvent.KEYCODE_MENU), hold(KeyEvent.KEYCODE_DPAD_CENTER)),
+                RemoteAction.Options to listOf(tap(KeyEvent.KEYCODE_DPAD_RIGHT)),
                 RemoteAction.Guide to listOf(tap(KeyEvent.KEYCODE_GUIDE), tap(KeyEvent.KEYCODE_PROG_RED)),
+                RemoteAction.ChannelList to listOf(tap(KeyEvent.KEYCODE_DPAD_LEFT)),
+                RemoteAction.ChannelUp to listOf(
+                    tap(KeyEvent.KEYCODE_CHANNEL_UP),
+                    tap(KeyEvent.KEYCODE_MEDIA_NEXT),
+                    tap(KeyEvent.KEYCODE_PAGE_UP),
+                ),
+                RemoteAction.ChannelDown to listOf(
+                    tap(KeyEvent.KEYCODE_CHANNEL_DOWN),
+                    tap(KeyEvent.KEYCODE_MEDIA_PREVIOUS),
+                    tap(KeyEvent.KEYCODE_PAGE_DOWN),
+                ),
                 RemoteAction.Language to listOf(tap(KeyEvent.KEYCODE_PROG_GREEN), tap(KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK)),
                 RemoteAction.Quality to listOf(tap(KeyEvent.KEYCODE_PROG_YELLOW)),
                 RemoteAction.Sleep to listOf(tap(KeyEvent.KEYCODE_PROG_BLUE)),

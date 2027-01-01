@@ -267,13 +267,24 @@ fun MainNavigation() {
                         android.util.Log.i("Autoplay", "last=$savedId group=$savedGroup found=false after load list=${allChannels.size}")
                         hasAutoPlayed.value = true
                     }
-                } else if (initialLoadDone && !isLoading && !playlistsLoading && mainViewModel.allChannels.value.isEmpty()) {
-                    // Load finished with no channels (offline first run / empty playlist) -> fall through to Home.
+                } else if (initialLoadDone && !isLoading && !playlistsLoading) {
+                    // Load finished with no displayable channels (offline, empty playlist, or all filtered out) -> fall through to Home.
                     hasAutoPlayed.value = true
                 }
             }
             false -> hasAutoPlayed.value = true
             else -> { /* null: setting not loaded yet */ }
+        }
+    }
+
+    // Safety net: if a resume/wake network stall keeps autoplay waiting, never trap the user on the blank LoadingScreen forever.
+    androidx.compose.runtime.LaunchedEffect(jioEnabled, authData != null, autoplayLastChannel) {
+        if (autoplayLastChannel == true && !hasAutoPlayed.value && (jioEnabled == false || authData != null)) {
+            kotlinx.coroutines.delay(15_000L)
+            if (!hasAutoPlayed.value) {
+                android.util.Log.w("Autoplay", "LoadingScreen safety timeout: falling through to Home")
+                hasAutoPlayed.value = true
+            }
         }
     }
 

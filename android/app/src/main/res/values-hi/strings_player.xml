@@ -147,7 +147,7 @@
     <string name="player_hint_programme">प्रोग्राम</string>
     <string name="player_hint_schedule">शेड्यूल</string>
     <string name="player_schedule">शेड्यूल</string>
-    <string name="player_list_view">लिस्ट व्यू</string>
+    <string name="player_list_view">मुख्य स्क्रीन</string>
     <string name="player_press_back_to_exit">बाहर निकलने के लिए फिर से Back दबाएँ</string>
     <string name="player_schedule_now">अभी</string>
     <string name="player_future_confirm">%1$s पर शुरू होगा — लाइव देखने के लिए फिर से OK दबाएँ</string>
@@ -162,4 +162,18 @@
     <string name="player_multiscreen_pick_title">चैनल चुनें</string>
     <string name="player_multiscreen_hint_move">टाइल</string>
     <string name="player_multiscreen_tile_error">नहीं चला (डिकोडर/DRM सीमा या नेटवर्क दिक्कत)</string>
+    <string name="player_catchup">कैच-अप</string>
+    <string name="player_catchup_today">आज</string>
+    <string name="player_catchup_yesterday">कल</string>
+    <string name="player_catchup_resume">जारी रखें · %1$s (%2$s)</string>
+    <string name="player_catchup_watch_live">लाइव देखें</string>
+    <string name="player_catchup_playing">चल रहा है</string>
+    <string name="player_catchup_from_start">शुरू से देखें</string>
+    <string name="player_catchup_empty">इस दिन के कोई कैच-अप शो नहीं हैं।</string>
+    <string name="player_catchup_loading">शो लोड हो रहे हैं…</string>
+    <string name="player_catchup_unavailable">इस चैनल पर कैच-अप उपलब्ध नहीं है।</string>
+    <string name="player_catchup_leave_title">रीप्ले छोड़ें?</string>
+    <string name="player_catchup_leave_message">आप कैच-अप रीप्ले देख रहे हैं। चैनल बदलें? बाद में \"पिछला चैनल\" या \"कैच-अप\" से यहीं से जारी रख सकते हैं।</string>
+    <string name="player_catchup_keep_watching">देखते रहें</string>
+    <string name="player_catchup_change_channel">चैनल बदलें</string>
 </resources>

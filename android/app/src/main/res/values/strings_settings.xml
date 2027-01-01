@@ -2,12 +2,15 @@
 <resources>
     <!-- ───── Settings: sections ───── -->
     <string name="settings_section_general">General</string>
-    <string name="settings_section_picture_sound">Picture and sound</string>
+    <string name="settings_section_picture_sound">Playback</string>
+    <string name="settings_section_remote">Remote</string>
+    <string name="settings_remote_customize">Customize remote buttons</string>
     <string name="settings_section_guide">Programme guide</string>
     <string name="settings_section_channels">Channels</string>
+    <string name="settings_section_sync_backup">Sync &amp; backup</string>
     <string name="settings_section_backup">Backup</string>
     <string name="settings_section_devices">Devices</string>
-    <string name="settings_section_problems">If the picture has problems</string>
+    <string name="settings_section_problems">Troubleshooting</string>
     <string name="settings_section_account">Account</string>
     <string name="settings_section_about">About</string>
 
@@ -248,7 +251,7 @@
     <string name="remote_reset">Reset to default</string>
     <string name="remote_section_actions">Buttons for each action</string>
     <string name="remote_not_set">Not set</string>
-    <string name="remote_note">Back, OK and the arrows always keep their job. The Remote type profiles can still put a long press on OK. Volume buttons and game controller buttons can take an action too; a volume button with no action still changes the volume.</string>
+    <string name="remote_note">Back always keeps its job, and OK keeps its single press (Hold OK can take an action). Arrow keys can be customised as single press or Hold while watching; inside menus and lists they keep navigating. Up/Down default to the Up arrow setting unless customised. Volume and game controller buttons can take an action too.</string>
     <string name="remote_hint_back">go back</string>
     <string name="remote_reset_title">Reset remote buttons?</string>
     <string name="remote_reset_message">Every button goes back to the standard Android TV remote.</string>
@@ -264,12 +267,43 @@
     <string name="remote_no_button">No button yet</string>
     <string name="remote_now">Now: %s</string>
     <string name="remote_remove">Remove buttons</string>
+    <string name="remote_section_setup">Setup</string>
+    <string name="remote_group_quick_channels">Quick &amp; channels</string>
+    <string name="remote_group_playback">Playback</string>
+    <string name="remote_group_audio_picture">Audio &amp; picture</string>
+    <string name="remote_single_press">Single press</string>
+    <string name="remote_hold_short">Hold</string>
+    <string name="remote_hold_toggle">Hold (long press)</string>
+    <string name="remote_hold_state_on">On</string>
+    <string name="remote_hold_state_off">Off</string>
+    <string name="remote_hold_chip">Hold: %s</string>
+    <string name="remote_hold_toggle_desc">Off = single press · On = hold to trigger</string>
+    <string name="remote_hold_locked_desc">Always On for OK so selecting keeps working.</string>
+    <string name="remote_add_button">Add button</string>
+    <string name="remote_remove_one">Remove</string>
+    <string name="remote_reset_action">Reset this action</string>
+    <string name="remote_try_again">Try again</string>
+    <string name="remote_listen_hint">Back cancels. OK can be added as Hold. Arrow keys work as single press or Hold while watching.</string>
+    <string name="remote_detected">Detected button</string>
+    <string name="remote_already_here">This action already uses this button.</string>
+    <string name="remote_conflict_inline">Already used for %s. Saving will move it here.</string>
+    <string name="remote_profile_custom_desc">You have customised one or more buttons from the presets.</string>
+    <string name="remote_hint_edit">edit</string>
+    <string name="remote_hint_actions">actions</string>
+    <plurals name="remote_button_count">
+        <item quantity="one">%d button mapped</item>
+        <item quantity="other">%d buttons mapped</item>
+    </plurals>
 
     <!-- Remote actions -->
+    <string name="remote_action_controls">Player controls (shortcuts)</string>
+    <string name="remote_default_badge">Default</string>
+    <string name="remote_controls_default_desc">Single press · Preferred default. You can also add other buttons below.</string>
     <string name="remote_action_quick_menu">Quick menu</string>
     <string name="remote_action_options">Player options</string>
     <string name="remote_action_favourite">Favourite on or off</string>
     <string name="remote_action_guide">Programme guide</string>
+    <string name="remote_action_catchup">Catch-up shows</string>
     <string name="remote_action_channel_list">Channel list</string>
     <string name="remote_action_channel_up">Channel up</string>
     <string name="remote_action_channel_down">Channel down</string>
