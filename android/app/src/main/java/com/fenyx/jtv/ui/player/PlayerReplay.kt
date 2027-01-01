@@ -162,17 +162,21 @@ internal data class SavedReplay(
     val index: Int,
     val req: CatchupRequest,
     val positionMs: Long,
+    /** False after an explicit "Go live", so Previous channel returns to live instead of re-entering replay. */
+    val resumeOnPrevious: Boolean = true,
 )
 
 /**
- * Confirmation shown when pressing a zap key (CH+ / CH− / Up / Down on seek bar) during catch-up.
- * Default focus stays safely on "Keep watching".
+ * Confirmation shown when an action would interrupt catch-up replay (zap keys, Previous channel,
+ * number entry, or mapped Guide/Search screen exits). Default focus stays safely on "Keep watching".
  */
 @Composable
 internal fun CatchupConfirmDialog(
     onKeepWatching: () -> Unit,
     onChangeChannel: () -> Unit,
     modifier: Modifier = Modifier,
+    messageRes: Int = R.string.player_catchup_leave_message,
+    confirmLabelRes: Int = R.string.player_catchup_change_channel,
 ) {
     val c = Jtv.colors
     val keepFocus = remember { FocusRequester() }
@@ -198,7 +202,7 @@ internal fun CatchupConfirmDialog(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            stringResource(R.string.player_catchup_leave_message),
+            stringResource(messageRes),
             style = textStyle(15.sp),
             color = c.t2,
             textAlign = TextAlign.Center,
@@ -214,7 +218,7 @@ internal fun CatchupConfirmDialog(
                 fontSize = 16.sp,
             )
             JtvButton(
-                stringResource(R.string.player_catchup_change_channel),
+                stringResource(confirmLabelRes),
                 onChangeChannel,
                 minHeight = h,
                 fontSize = 16.sp,

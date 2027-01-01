@@ -181,8 +181,9 @@ fun TvPlayerScreen(
     val replayResume = remember { object { var req: com.fenyx.jtv.data.CatchupRequest? = null; var seekMs: Long = 0L } }
     // Remembered catch-up position so Previous channel / Catch-up panel can resume seamlessly.
     var lastReplay by remember { mutableStateOf<SavedReplay?>(null) }
-    // Confirm dialog delta when user presses CH+/CH-/Up/Down accidentally while watching a replay.
-    var pendingZapDelta by remember { mutableStateOf<Int?>(null) }
+    // Pending confirmation when an action would interrupt catch-up replay (zap, Previous channel,
+    // number entry, or Guide/Search navigation leaving the player).
+    var pendingLeaveReplay by remember { mutableStateOf<Pair<Boolean, () -> Unit>?>(null) }
     // The same show on the language copy that plays: replays in the chosen language, as live does.
     var replayFeed by remember { mutableStateOf<com.fenyx.jtv.data.CatchupRequest?>(null) }
     // ── end catch-up state ──
@@ -1349,7 +1350,7 @@ fun TvPlayerScreen(
     }
 
     // ── Catch-up actions ──
-    fun saveCurrentReplay() {
+    fun saveCurrentReplay(resumeOnPrevious: Boolean = true) {
         val cu = activeReplay ?: return
         val ch = currentChannel ?: return
         lastReplay = SavedReplay(
@@ -1358,13 +1359,14 @@ fun TvPlayerScreen(
             index = currentIndex,
             req = cu,
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+            resumeOnPrevious = resumeOnPrevious,
         )
     }
 
     /** Leave the replay: the same channel, live (the load effect re-tunes on the change). */
     fun exitReplay() {
-        saveCurrentReplay()
-        pendingZapDelta = null
+        saveCurrentReplay(resumeOnPrevious = false)
+        pendingLeaveReplay = null
         replay = null
         replayEnded = false
         playbackError = null
@@ -1395,7 +1397,7 @@ fun TvPlayerScreen(
     /** Play or resume a catch-up replay directly inside the player without leaving the screen. */
     fun doPlayCatchup(req: com.fenyx.jtv.data.CatchupRequest, resumeMs: Long = 0L) {
         saveCurrentReplay()
-        pendingZapDelta = null
+        pendingLeaveReplay = null
         replayResume.seekMs = resumeMs
         replay = req
         replayEnded = false
@@ -1433,11 +1435,11 @@ fun TvPlayerScreen(
         val n = currentChannels.size
         if (n == 0) return
         if (activeReplay != null && !confirmed) {
-            if (!held) pendingZapDelta = delta
+            if (!held) pendingLeaveReplay = false to { doZap(delta, confirmed = true) }
             return
         }
         saveCurrentReplay()
-        pendingZapDelta = null
+        pendingLeaveReplay = null
         zapHold.repeat = held
         replay = null; replayEnded = false // catch-up: a zap goes to the live neighbour
         userPaused = false // a channel the user picked always starts playing
@@ -1445,11 +1447,15 @@ fun TvPlayerScreen(
         ui.showBanner()
     }
 
-    fun doTune(group: String?, index: Int) {
+    fun doTune(group: String?, index: Int, confirmed: Boolean = false) {
         val list = if (group == currentGroup) currentChannels else resolveGroup(group)
         if (list.isEmpty()) return
+        if (activeReplay != null && !confirmed) {
+            pendingLeaveReplay = false to { doTune(group, index, confirmed = true) }
+            return
+        }
         saveCurrentReplay()
-        pendingZapDelta = null
+        pendingLeaveReplay = null
         replay = null; replayEnded = false // catch-up: tuning anywhere is live
         userPaused = false
         zapHold.repeat = false
@@ -1620,7 +1626,7 @@ fun TvPlayerScreen(
         // Whatever Back hides, a resting mouse must not bring it straight back: only new movement does.
         pointerGate.reanchor()
         when {
-            pendingZapDelta != null -> pendingZapDelta = null
+            pendingLeaveReplay != null -> pendingLeaveReplay = null
             ui.number.isNotEmpty() -> { numberJob?.cancel(); ui.number = "" }
             ui.overlay == PlayerOverlay.Menu || ui.overlay == PlayerOverlay.Browse || ui.overlay == PlayerOverlay.Catchup -> ui.overlay = PlayerOverlay.None
             ui.overlay == PlayerOverlay.Options ->
@@ -1740,7 +1746,7 @@ fun TvPlayerScreen(
             val srChannel = sr?.let { r -> resolveGroup(r.group).getOrNull(r.index)?.takeIf { it.id == r.channelId } }
             val pChannel = p?.let { resolveGroup(it.first).getOrNull(it.second) }
             when {
-                sr != null && srChannel != null && activeReplay == null &&
+                sr != null && sr.resumeOnPrevious && srChannel != null && activeReplay == null &&
                     (sr.channelId == currentChannel?.id || sr.channelId == pChannel?.id) -> {
                     currentGroup = sr.group
                     currentIndex = sr.index
@@ -1774,7 +1780,7 @@ fun TvPlayerScreen(
             }
         }
         override fun zap(delta: Int) = doZap(delta)
-        override fun tune(group: String?, index: Int) = doTune(group, index)
+        override fun tune(group: String?, index: Int) = doTune(group, index, confirmed = true)
         override fun back() = backLadder()
         override fun leave() = onBack()
         override val canMinimize: Boolean get() = onMinimize != null
@@ -1806,6 +1812,16 @@ fun TvPlayerScreen(
         numberJob?.cancel()
         numberJob = scope.launch { delay(6_000); commitLatest() }
     }
+    fun leaveToRemoteScreen(a: com.fenyx.jtv.data.RemoteAction) {
+        if (activeReplay != null) {
+            pendingLeaveReplay = true to {
+                saveCurrentReplay()
+                onRemoteScreen(a)
+            }
+        } else {
+            onRemoteScreen(a)
+        }
+    }
     fun doRemote(a: com.fenyx.jtv.data.RemoteAction) {
         val ov = ui.overlay
         when (a) {
@@ -1830,7 +1846,7 @@ fun TvPlayerScreen(
             }
             // The full guide when it is on; otherwise the channel list (what the Guide key did before).
             com.fenyx.jtv.data.RemoteAction.Guide ->
-                if (epgModeState.value) onRemoteScreen(a) else if (ov != PlayerOverlay.Browse) openBrowse()
+                if (epgModeState.value) leaveToRemoteScreen(a) else if (ov != PlayerOverlay.Browse) openBrowse()
             com.fenyx.jtv.data.RemoteAction.Catchup -> actions.openCatchup()
             com.fenyx.jtv.data.RemoteAction.ChannelList -> if (ov != PlayerOverlay.Browse) openBrowse()
             com.fenyx.jtv.data.RemoteAction.ChannelUp -> doZap(1)
@@ -1857,8 +1873,8 @@ fun TvPlayerScreen(
                     if (a == com.fenyx.jtv.data.RemoteAction.VolumeUp) android.media.AudioManager.ADJUST_RAISE else android.media.AudioManager.ADJUST_LOWER,
                     android.media.AudioManager.FLAG_SHOW_UI,
                 )
-            com.fenyx.jtv.data.RemoteAction.Search -> onRemoteScreen(a)
-            com.fenyx.jtv.data.RemoteAction.GoLive -> if (ts.seekable) { doGoLive(); flash(context.getString(R.string.common_live)) }
+            com.fenyx.jtv.data.RemoteAction.Search -> leaveToRemoteScreen(a)
+            com.fenyx.jtv.data.RemoteAction.GoLive -> if (ts.seekable || replay != null) { doGoLive(); flash(context.getString(R.string.common_live)) }
             com.fenyx.jtv.data.RemoteAction.NumberEntry -> {
                 if (ov == PlayerOverlay.Options || ov == PlayerOverlay.Menu || ov == PlayerOverlay.Browse) ui.overlay = PlayerOverlay.None
                 ui.numberMiss = null
@@ -1938,7 +1954,7 @@ fun TvPlayerScreen(
         paused = userPaused,
         showRefresh = playerSetupMode == "server" || playerSetupMode == "jtv",
         refreshing = refreshingCreds,
-        hasPrevious = tunedBefore != null || (lastReplay != null && activeReplay == null),
+        hasPrevious = tunedBefore != null || (lastReplay?.resumeOnPrevious == true && activeReplay == null),
         savedReplay = lastReplay,
     )
 
@@ -2098,9 +2114,9 @@ fun TvPlayerScreen(
                     // Mini: the bar's own buttons may hold focus; never zap / open menus from there.
                     if (mini) return@onPreviewKeyEvent false
                     // Confirm dialog for leaving a replay: let D-pad/OK navigate the dialog; Back cancels.
-                    if (pendingZapDelta != null) {
+                    if (pendingLeaveReplay != null) {
                         if (ev.key == Key.Back || ev.key == Key.Escape) {
-                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) pendingZapDelta = null
+                            if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) pendingLeaveReplay = null
                             return@onPreviewKeyEvent true
                         }
                         return@onPreviewKeyEvent false
@@ -2395,20 +2411,26 @@ fun TvPlayerScreen(
                 ) }
             }
 
-            // ── Catch-up: confirm leaving replay on accidental CH+/CH-/Up/Down ──
-            val zapDelta = pendingZapDelta
-            LaunchedEffect(zapDelta == null) {
-                if (zapDelta == null && (ui.overlay == PlayerOverlay.None || ui.overlay == PlayerOverlay.Banner)) {
+            // ── Catch-up: confirm leaving replay on accidental zap / previous channel / number entry / screen exit ──
+            val leaveReq = pendingLeaveReplay
+            LaunchedEffect(leaveReq == null) {
+                if (leaveReq == null && (ui.overlay == PlayerOverlay.None || ui.overlay == PlayerOverlay.Banner)) {
                     withFrameNanos { }
                     runCatching { focusRequester.requestFocus() }.getOrNull()
                 }
             }
-            if (zapDelta != null) {
+            if (leaveReq != null) {
+                val (leavesScreen, confirmAction) = leaveReq
                 val dlgBox = if (tabletPage) Modifier.videoBox(videoMode) else Modifier.matchParentSize()
                 Box(dlgBox, contentAlignment = Alignment.Center) {
                     CatchupConfirmDialog(
-                        onKeepWatching = { pendingZapDelta = null },
-                        onChangeChannel = { doZap(zapDelta, confirmed = true) },
+                        onKeepWatching = { pendingLeaveReplay = null },
+                        onChangeChannel = {
+                            pendingLeaveReplay = null
+                            confirmAction()
+                        },
+                        messageRes = if (leavesScreen) R.string.player_catchup_leave_screen_message else R.string.player_catchup_leave_message,
+                        confirmLabelRes = if (leavesScreen) R.string.player_catchup_leave_action else R.string.player_catchup_change_channel,
                         modifier = Modifier.padding(24.dp),
                     )
                 }

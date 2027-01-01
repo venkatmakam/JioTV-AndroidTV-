@@ -19,14 +19,19 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.graphics.Color
 import com.fenyx.jtv.ui.components.NumberBlock
+import com.fenyx.jtv.ui.components.formatAmPm
+import com.fenyx.jtv.ui.components.formatDay
 import com.fenyx.jtv.ui.components.formatTime
+import com.fenyx.jtv.ui.components.formatTimeShort
 import com.fenyx.jtv.ui.components.minutesLeft
 import com.fenyx.jtv.ui.components.JtvProgress
 import com.fenyx.jtv.ui.components.progress
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -179,7 +184,7 @@ internal fun TvOverlays(ui: PlayerUi, d: OverlayData) {
             val onRailFocus = remember(ui) { { i: Int -> ui.browseIndex = i } }
             val onRailClick = remember(bGroup) { { i: Int -> act.tune(bGroup, i) } }
 
-            // Top-left: category header while browsing, or the mouse top bar.
+            // Top-left: category header while browsing, mouse top bar, or compact channel + date/time plate.
             if (strip) {
                 val (prev, next) = neighbours(d.browseGroups, bGroup)
                 BrowseHeader(
@@ -187,20 +192,26 @@ internal fun TvOverlays(ui: PlayerUi, d: OverlayData) {
                     Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 27.dp),
                 )
             } else if (ui.pointerChrome && ov == PlayerOverlay.Banner) {
-                PointerTopBar(d.playing, onBack = { act.leave() }, onOptions = { ui.openOptions() },
-                    Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 27.dp))
+                Column(
+                    Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 27.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PointerTopBar(d.playing, onBack = { act.leave() }, onOptions = { ui.openOptions() }, modifier = Modifier)
+                    CompactClockPlate(now)
+                }
+            } else if (ov == PlayerOverlay.Banner) {
+                PlayerHeaderPlate(
+                    d.playing, now,
+                    Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 27.dp),
+                )
             }
 
-            // Top-right: number entry replaces the clock.
+            // Top-right: number entry (clock now sits below the channel name on the top-left).
             val digits = ui.number
             val miss = ui.numberMiss
             if (digits.isNotEmpty() || miss != null) {
                 val match = remember(digits) { digits.toIntOrNull()?.let(d.findByNumber) }
                 NumberEntry(digits, match, miss, Modifier.align(Alignment.TopEnd).padding(end = 48.dp, top = 27.dp))
-            } else if (strapVisible) {
-                Plaque(Modifier.align(Alignment.TopEnd).padding(end = 48.dp, top = 27.dp)) {
-                    JtvClock(now)
-                }
             }
 
             AnimatedVisibility(
@@ -346,7 +357,7 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
     Box(Modifier.fillMaxSize()) {
         Row(
             Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 48.dp, vertical = 27.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (ui.pointerChrome) {
@@ -357,9 +368,7 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
                     modifier = Modifier.focusProperties { down = playFr },
                 )
             }
-            ControlsTitle(d.playing, 18.sp, 520.dp)
-            Spacer(Modifier.weight(1f))
-            Plaque { JtvClock(LocalNow.current) }
+            PlayerHeaderPlate(d.playing, LocalNow.current)
         }
         CentreControls(
             paused = paused, buffering = d.buffering, actions = act,
@@ -368,6 +377,7 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
             playFocus = playFr,
             downFocus = downFromCentre,
             rightDownFocus = if (ts.hasLiveButton) liveFr else downFromCentre,
+            replayTs = if (ts.replay) ts else null,
             onPlayFocus = { f ->
                 if (f) ui.focusedControl = ControlFocus.Play
                 else if (ui.focusedControl == ControlFocus.Play) ui.focusedControl = ControlFocus.None
@@ -386,10 +396,10 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
                 uniform = true,
             )
             Spacer(Modifier.height(10.dp))
-            // Colorful shortcut icon bar directly above the programme info card.
+            // Compact icon pills that expand smoothly to show their label when focused.
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val upMod = Modifier.focusProperties { up = upFromShortcuts }
@@ -461,6 +471,45 @@ private fun TvControls(ui: PlayerUi, d: OverlayData) {
     }
 }
 
+/** Compact top-left plate shared by Banner and TvControls: channel number/name over date · time. */
+@Composable
+private fun PlayerHeaderPlate(ch: Channel?, now: Long, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .widthIn(max = 520.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(StrapBg)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        ch?.let {
+            JText(
+                listOfNotNull(shownNumber(it).takeIf { n -> n > 0 }?.toString(), it.name).joinToString("  "),
+                18.sp, color = Jtv.colors.tx, weight = FontWeight.SemiBold,
+            )
+        }
+        JText(
+            "${formatDay(now)} · ${formatTimeShort(now)} ${formatAmPm(now)}",
+            13.sp, color = Jtv.colors.t2,
+        )
+    }
+}
+
+/** Compact single-line date · time chip (used under the mouse top bar on Banner). */
+@Composable
+private fun CompactClockPlate(now: Long, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(StrapBg)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        JText(
+            "${formatDay(now)} · ${formatTimeShort(now)} ${formatAmPm(now)}",
+            13.sp, color = Jtv.colors.t2,
+        )
+    }
+}
+
 /** Colorful rounded icon pill for the player OK-controls shortcut row. */
 @Composable
 private fun ShortcutChip(
@@ -487,6 +536,8 @@ private fun ShortcutChip(
     val textColor = if (focused) Color.Black else Color.White.copy(alpha = 0.92f)
     Row(
         modifier = modifier
+            .height(44.dp)
+            .widthIn(min = 44.dp)
             .clip(RoundedCornerShape(22.dp))
             .background(bg)
             .border(if (focused) 2.dp else 1.2.dp, borderColor, RoundedCornerShape(22.dp))
@@ -495,17 +546,26 @@ private fun ShortcutChip(
                 if (it.isFocused) onFocus()
             }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = if (focused) 16.dp else 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.Center,
     ) {
         androidx.tv.material3.Icon(
             imageVector = icon,
             contentDescription = label,
             tint = iconTint,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(22.dp),
         )
-        JText(label, 14.sp, weight = FontWeight.SemiBold, color = textColor)
+        AnimatedVisibility(
+            visible = focused,
+            enter = expandHorizontally(tween(140)) + fadeIn(tween(120)),
+            exit = shrinkHorizontally(tween(120)) + fadeOut(tween(90)),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(8.dp))
+                JText(label, 16.sp, weight = FontWeight.SemiBold, color = textColor)
+            }
+        }
     }
 }
 

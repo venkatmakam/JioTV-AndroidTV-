@@ -182,6 +182,8 @@
     <string name="player_catchup_unavailable">इस चैनल पर कैच-अप उपलब्ध नहीं है।</string>
     <string name="player_catchup_leave_title">रीप्ले छोड़ें?</string>
     <string name="player_catchup_leave_message">आप कैच-अप रीप्ले देख रहे हैं। चैनल बदलें? बाद में \"पिछला चैनल\" या \"कैच-अप\" से यहीं से जारी रख सकते हैं।</string>
+    <string name="player_catchup_leave_screen_message">आप कैच-अप रीप्ले देख रहे हैं। अभी प्लेयर से बाहर जाएं?</string>
     <string name="player_catchup_keep_watching">देखते रहें</string>
     <string name="player_catchup_change_channel">चैनल बदलें</string>
+    <string name="player_catchup_leave_action">बाहर जाएं</string>
 </resources>

@@ -192,6 +192,8 @@
     <string name="player_catchup_unavailable">No catch-up on this channel.</string>
     <string name="player_catchup_leave_title">Leave replay?</string>
     <string name="player_catchup_leave_message">You\'re watching a catch-up replay. Change channel? You can resume later from Previous channel or Catch-up.</string>
+    <string name="player_catchup_leave_screen_message">You\'re watching a catch-up replay. Leave the player now?</string>
     <string name="player_catchup_keep_watching">Keep watching</string>
     <string name="player_catchup_change_channel">Change channel</string>
+    <string name="player_catchup_leave_action">Leave</string>
 </resources>

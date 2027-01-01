@@ -631,6 +631,7 @@ internal fun CentreControls(
     upFocus: FocusRequester? = null,
     downFocus: FocusRequester? = null,
     rightDownFocus: FocusRequester? = null,
+    replayTs: Timeshift? = null,
     onPlayFocus: (Boolean) -> Unit = {},
 ) {
     val c = Jtv.colors
@@ -642,9 +643,11 @@ internal fun CentreControls(
         upFocus?.let { up = it }
         (rightDownFocus ?: downFocus)?.let { down = it }
     } else Modifier
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+    val prevBtn: @Composable () -> Unit = {
         OverVideoIcon(PlayerIcons.SkipPrevious, stringResource(R.string.player_previous_channel), { actions.zap(-1) }, vert,
             size = side, iconSize = side * 0.54f)
+    }
+    val playBtn: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.Center) {
             if (buffering) CircularProgressIndicator(color = c.acc, strokeWidth = 3.dp, modifier = Modifier.size(main + 6.dp))
             OverVideoIcon(
@@ -657,8 +660,36 @@ internal fun CentreControls(
                 size = main, iconSize = main * 0.53f,
             )
         }
+    }
+    val nextBtn: @Composable () -> Unit = {
         OverVideoIcon(PlayerIcons.SkipNext, stringResource(R.string.player_next_channel), { actions.zap(1) }, nextVert,
             size = side, iconSize = side * 0.54f)
+    }
+    if (replayTs != null) {
+        // Keep Play/Pause dead-centre on screen while placing Go live directly to its right (OK → Right → OK).
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    prevBtn()
+                    Spacer(Modifier.width(gap))
+                }
+            }
+            playBtn()
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(gap))
+                    LiveButton(replayTs, onClick = { actions.goLive() }, modifier = vert)
+                    Spacer(Modifier.width(28.dp))
+                    nextBtn()
+                }
+            }
+        }
+    } else {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+            prevBtn()
+            playBtn()
+            nextBtn()
+        }
     }
 }
 
