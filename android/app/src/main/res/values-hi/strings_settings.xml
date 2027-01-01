@@ -66,6 +66,7 @@
     <string name="settings_lang_or">ओड़िया</string>
     <string name="settings_lang_as">असमिया</string>
     <string name="settings_picture_size">पिक्चर का साइज़</string>
+    <string name="settings_picture_size_desc">जिन चैनलों का अपना साइज़ चुना है, उनका वही रहेगा</string>
     <string name="settings_size_fit">स्क्रीन में फ़िट (डिफ़ॉल्ट)</string>
     <string name="settings_size_fit_short">स्क्रीन में फ़िट</string>
     <string name="settings_size_fill">खींचें / पूरी स्क्रीन</string>
@@ -437,6 +438,7 @@
     <string name="playlist_jiotv">JioTV</string>
     <string name="playlist_jiotv_on_desc">Jio चैनल, गाइड और रीप्ले। सिर्फ़ अपनी प्लेलिस्ट के लिए बंद करें</string>
     <string name="playlist_jiotv_off_desc">बंद। Jio चैनल जोड़ने के लिए चालू करें और साइन इन करें; आपकी प्लेलिस्ट बनी रहेंगी</string>
+    <string name="playlist_jiotvplus">JiotvPlus</string>
     <string name="playlist_off">बंद</string>
     <string name="playlist_needs_password">पासवर्ड चाहिए</string>
     <string name="playlist_failed_short">लोड नहीं हुई</string>
@@ -444,6 +446,16 @@
     <string name="playlist_add_desc">M3U लिंक या Xtream लॉगिन, अपने अलग सेक्शन में</string>
     <string name="playlist_web">फ़ोन या PC से जोड़ें</string>
     <string name="playlist_web_desc">रिमोट की जगह फ़ोन या कंप्यूटर पर लिंक लिखें</string>
+    <string name="settings_beta">स्टेबल या बीटा</string>
+    <string name="settings_beta_stable">स्टेबल</string>
+    <string name="settings_beta_beta">बीटा</string>
+    <string name="settings_beta_stable_option">स्टेबल (सुझाया गया)</string>
+    <string name="settings_beta_beta_option">बीटा: नए फ़ीचर पहले, गड़बड़ी हो सकती है</string>
+    <string name="settings_beta_off_desc">नए वर्ज़न पहले पाने के लिए बीटा चुनें। उनमें गड़बड़ी हो सकती है</string>
+    <string name="settings_beta_on_desc">आपको नए वर्ज़न पहले मिलते हैं। उनमें गड़बड़ी हो सकती है</string>
+    <string name="settings_beta_leaving_desc">नया स्टेबल वर्ज़न आने तक JTV इसी बीटा पर रहेगा</string>
+    <string name="settings_auto_update">अपने आप अपडेट</string>
+    <string name="settings_auto_update_desc">JTV से बाहर जाने पर नया वर्ज़न अपने आप इंस्टॉल हो, ताकि कोई शो बीच में न कटे। पहली बार एक बार पूछा जाएगा।</string>
     <string name="playlist_reload">प्लेलिस्ट फिर से लोड करें</string>
     <string name="playlist_reload_desc">आपकी प्लेलिस्ट कितनी बार फिर से डाउनलोड हो, JTV खुला रहने पर भी। जो चैनल चलना बंद करे, उसकी प्लेलिस्ट तुरंत फिर से लोड होती है।</string>
     <string name="playlist_reload_12h">हर 12 घंटे</string>
@@ -463,6 +475,7 @@
     <string name="playlist_server">सर्वर (जैसे http://server.example:8080)</string>
     <string name="playlist_user">यूज़रनेम</string>
     <string name="playlist_pass">पासवर्ड</string>
+    <string name="playlist_user_agent">User-Agent (ज़रूरी नहीं)</string>
     <string name="playlist_format_ts">MPEG-TS</string>
     <string name="playlist_format_hls">HLS (m3u8)</string>
     <string name="playlist_turn_off">बंद करें</string>

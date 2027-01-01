@@ -166,6 +166,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // A playlist that names its guide wants it shown: Home, the player and Guide use it without a trip to Settings.
+        viewModelScope.launch {
+            com.fenyx.jtv.data.CustomPlaylist.guides.first { it.isNotEmpty() }
+            settingsManager.showGuideByDefault()
+        }
         viewModelScope.launch {
             settingsManager.recentChannelsFlow.distinctUntilChanged().collect { _recentIds.value = it }
         }
@@ -215,7 +220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     before = now
                     if (prev == null) return@collect
                     // New or re-pointed playlists download now; the rest use their saved copy.
-                    val force = now.filter { p -> prev.none { it.id == p.id && it.sourceUrl() == p.sourceUrl() } }.mapTo(HashSet()) { it.id }
+                    val force = now.filter { p -> prev.none { it.id == p.id && it.sourceUrl() == p.sourceUrl() && it.userAgent == p.userAgent } }.mapTo(HashSet()) { it.id }
                     val forceEpg = now.filter { p ->
                         p.enabled && prev.none { it.id == p.id && it.enabled && it.resolvedEpgUrl() == p.resolvedEpgUrl() }
                     }.mapTo(HashSet()) { it.id }
@@ -292,10 +297,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Quiet background update check, late enough that its pop-up doesn't land on the user while
-        // they're still finding a channel right after launch.
+        // they're still finding a channel right after launch. Off by default on this fork.
         viewModelScope.launch {
+            if (!settingsManager.autoUpdateFlow.first()) return@launch
             kotlinx.coroutines.delay(30_000L)
-            checkForUpdates(manual = false)
+            if (settingsManager.autoUpdateFlow.first()) checkForUpdates(manual = false)
         }
     }
 
@@ -405,7 +411,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         saveFavoriteOrder(FavoriteOrder.groupByCategory(visible) { it.group }.map { it.id })
     }
 
+    private val _pickedSource = MutableStateFlow<String?>(null)
+    /** The source Home and the guide show: "" = JioTV, else a playlist's id; null = never picked. */
+    val pickedSource: StateFlow<String?> = _pickedSource.asStateFlow()
+
+    /** Shows [source] from now on, starting with all its channels. */
+    fun pickSource(source: String) {
+        rememberSource(source)
+        if (_selectedGroup.value != GROUP_ALL) setSelectedGroup(GROUP_ALL)
+    }
+
+    private fun rememberSource(source: String) {
+        if (_pickedSource.value == source) return
+        _pickedSource.value = source
+        viewModelScope.launch { settingsManager.setHomeSource(source) }
+    }
+
     fun setSelectedGroup(group: String?) {
+        // A source's own category can only be open under that source.
+        if (group != null && !isSharedCategory(group)) rememberSource(sourceOfGroup(group))
         _selectedGroup.value = group
         // Persist to DataStore
         group?.let {
@@ -425,6 +449,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // defaulting new users to "All" so the first screen shows everything.
         if (_selectedGroup.value == null) {
             val lastCategory = settingsManager.lastSelectedCategoryFlow.first()
+            if (_pickedSource.value == null) _pickedSource.value = settingsManager.homeSourceFlow.first()
             val groups = _groups.value
             _selectedGroup.value = when {
                 lastCategory == GROUP_ALL || lastCategory == GROUP_FAVORITES -> lastCategory
@@ -494,18 +519,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** JioTV off: the list is the playlists alone (saved copies first, then a network check). */
+    /** JioTV off: the list is JiotvPlus(CNCVerse) (when enabled) + own playlists (saved copies first, then network). */
     private suspend fun loadPlaylistsOnly() {
         val app = getApplication<Application>()
-        val enabled = runCatching { settingsManager.playlistsFlow.first().any { it.enabled } }.getOrDefault(false)
-        if (!enabled) {
-            publishChannels(emptyList())
-            _isLoading.value = false
-            return
-        }
-        val saved = com.fenyx.jtv.data.CustomPlaylist.load(app, network = false)
+        val saved = com.fenyx.jtv.data.ZeeRepository.loadCncVerseChannels(app, network = false) +
+            com.fenyx.jtv.data.CustomPlaylist.load(app, network = false)
         if (saved.isNotEmpty()) publishChannels(saved)
-        val refreshed = com.fenyx.jtv.data.CustomPlaylist.load(app, network = true)
+        _isLoading.value = saved.isEmpty()
+        val refreshed = com.fenyx.jtv.data.ZeeRepository.loadCncVerseChannels(app, network = true) +
+            com.fenyx.jtv.data.CustomPlaylist.load(app, network = true)
         if (refreshed.isNotEmpty() || saved.isEmpty()) publishChannels(refreshed)
         _isLoading.value = false
     }
@@ -524,7 +546,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             if (force.isNotEmpty()) com.fenyx.jtv.data.CustomPlaylist.load(app, network = true, force = force)
             if (!settingsManager.jioEnabledFlow.first()) {
-                publishChannels(com.fenyx.jtv.data.CustomPlaylist.load(app, network = true))
+                publishChannels(
+                    com.fenyx.jtv.data.ZeeRepository.loadCncVerseChannels(app, network = true) +
+                        com.fenyx.jtv.data.CustomPlaylist.load(app, network = true)
+                )
                 return
             }
             val jio = _allChannels.value.filter { it.source.isEmpty() && !com.fenyx.jtv.data.CustomPlaylist.isCustom(it.channelNumber) }
@@ -701,6 +726,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fetchingEpgChannels.add(channelId)
             viewModelScope.launch {
                 try {
+                    // Own playlists: their guide file, off the permits (its first download can take a minute).
+                    if (com.fenyx.jtv.data.CustomPlaylist.isCustom(channelId)) {
+                        val programs = com.fenyx.jtv.data.PlaylistGuide.programs(getApplication(), channelId)
+                        if (programs.isNotEmpty()) queueEpg(channelId, programs)
+                        return@launch
+                    }
                     epgFetchSemaphore.withPermit {
                         var programs = epgRepository.getNativeEpgForChannel(channelId)
                         // Jio's "today" (offset 0) lags for hours after midnight and ends before now;
@@ -754,6 +785,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fetchChannels()
     }
 
+    /** Settings → Stable or beta. Forgets what the other choice found, then looks again. */
+    fun setBetaUpdates(beta: Boolean) {
+        viewModelScope.launch {
+            if (settingsManager.betaUpdatesFlow.first() == beta) return@launch
+            settingsManager.setBetaUpdates(beta)
+            _updateInfo.value = null
+            _updateStatusMessage.value = null
+            _downloadedApkFile.value = null
+            com.fenyx.jtv.data.AutoUpdater.forget()
+            checkForUpdates(manual = true)
+        }
+    }
+
     fun checkForUpdates(manual: Boolean = false) {
         if (_isCheckingUpdate.value || _isDownloadingUpdate.value) return
         viewModelScope.launch {
@@ -761,8 +805,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _updateError.value = null
             if (manual) _updateStatusMessage.value = str(R.string.home_update_checking)
             val app = getApplication<Application>()
-            val result = com.fenyx.jtv.data.AppUpdateManager.checkForUpdate(app)
+            val beta = settingsManager.betaUpdatesFlow.first()
+            val result = com.fenyx.jtv.data.AppUpdateManager.checkForUpdate(app, beta)
+            // Changed between stable and beta meanwhile: this answer is for the other choice.
+            if (settingsManager.betaUpdatesFlow.first() != beta) {
+                _isCheckingUpdate.value = false
+                checkForUpdates(manual)
+                return@launch
+            }
             result.onSuccess { info ->
+                // Automatic updates (#80): the background check downloads and installs it quietly
+                // instead of showing the pop-up; the manual check still shows it.
+                if (!manual && info != null && info.isUpdateAvailable && autoUpdateQuietly(info, beta)) {
+                    _isCheckingUpdate.value = false
+                    return@launch
+                }
                 _updateInfo.value = info
                 if (info != null && info.isUpdateAvailable) {
                     _updateStatusMessage.value = str(R.string.home_update_available, info.versionName)
@@ -779,6 +836,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** True when Automatic updates took [info] over (downloading it in the background). */
+    private suspend fun autoUpdateQuietly(info: com.fenyx.jtv.data.AppUpdateManager.UpdateInfo, beta: Boolean): Boolean {
+        if (!com.fenyx.jtv.data.AutoUpdater.supported || !settingsManager.autoUpdateFlow.first()) return false
+        val app = getApplication<Application>()
+        // Android still has to ask once on this device: the usual pop-up comes first (it can be skipped), and
+        // its Update button makes later updates silent.
+        if (!com.fenyx.jtv.data.AutoUpdater.installerOfRecord(app)) return false
+        viewModelScope.launch {
+            _isDownloadingUpdate.value = true
+            val download = com.fenyx.jtv.data.AppUpdateManager.downloadApk(app, info.downloadUrl) { _, _, _ -> }
+            _isDownloadingUpdate.value = false
+            if (settingsManager.betaUpdatesFlow.first() != beta) { checkForUpdates(manual = false); return@launch }
+            download.onSuccess { com.fenyx.jtv.data.AutoUpdater.install(app, it) }
+                .onFailure { _updateInfo.value = info } // fall back to the usual pop-up
+        }
+        return true
+    }
+
+    /** The Update button. With Automatic updates on, JTV installs it itself, so the next ones need no question. */
+    private fun installUpdate(context: android.content.Context, apk: java.io.File) {
+        viewModelScope.launch {
+            val own = com.fenyx.jtv.data.AutoUpdater.supported && settingsManager.autoUpdateFlow.first()
+            if (!own || !com.fenyx.jtv.data.AutoUpdater.installNow(context, apk)) com.fenyx.jtv.data.AppUpdateManager.installApk(context, apk)
+        }
+    }
+
     fun downloadAndInstallUpdate(context: android.content.Context) {
         val info = _updateInfo.value ?: return
         if (_isDownloadingUpdate.value) return
@@ -786,7 +869,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // If already downloaded and exists, trigger install directly
         val existingFile = _downloadedApkFile.value
         if (existingFile != null && existingFile.exists()) {
-            com.fenyx.jtv.data.AppUpdateManager.installApk(context, existingFile)
+            installUpdate(context, existingFile)
             return
         }
 
@@ -812,7 +895,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _downloadedApkFile.value = file
                 _isDownloadingUpdate.value = false
                 _updateStatusMessage.value = str(R.string.home_update_downloaded)
-                com.fenyx.jtv.data.AppUpdateManager.installApk(context, file)
+                installUpdate(context, file)
             }.onFailure { err ->
                 _isDownloadingUpdate.value = false
                 _updateError.value = str(R.string.home_update_download_failed)
@@ -826,17 +909,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // (TV focus, after a short pause) and, at launch, the last-watched channel + first favourites.
     // Network only (no player); uses the same short-lived cache the zap prefetch uses.
     private var focusPrefetchJob: kotlinx.coroutines.Job? = null
-    fun prefetchSoon(channelId: String, delayMs: Long = 500) {
+    fun prefetchSoon(channelId: String, delayMs: Long = 300) {
         focusPrefetchJob?.cancel()
         focusPrefetchJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             kotlinx.coroutines.delay(delayMs)
             prefetchNow(channelId)
+            preloadRested(channelId)
+        }
+    }
+
+    /** Beyond the link: the manifest, DRM keys and first seconds, into the player that will show it. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private suspend fun preloadRested(channelId: String) {
+        val app = getApplication<android.app.Application>()
+        val own = com.fenyx.jtv.data.CustomPlaylist.isCustom(channelId)
+        val auth = settingsManager.authDataFlow.first() ?: if (own) null else return
+        val mode = settingsManager.fastZapModeFlow.first()
+        if (!com.fenyx.jtv.data.FastZap.mayPreloadNow(mode, com.fenyx.jtv.player.ZapPreloader.meteredNow(app))) return
+        val config = com.fenyx.jtv.player.WarmPlayer.Config(settingsManager.tunnelingFlow.first(),
+            settingsManager.hardwareDecoderFlow.first(), settingsManager.playbackBufferSecFlow.first(), mode)
+        val quality = settingsManager.defaultQualityFlow.first()
+        val language = settingsManager.defaultLanguageFlow.first()
+        val feed = feedToPlay(channelId)
+        val ownData = if (own) com.fenyx.jtv.data.CustomPlaylist.preloadData(app, feed) else null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            if (!com.fenyx.jtv.player.WarmPlayer.prepare(app, config, quality, language)) return@withContext
+            val sd = (if (own) ownData else auth?.let { JioApiClient.peekPrefetched(feed, it) }) ?: return@withContext com.fenyx.jtv.player.WarmPlayer.dropPreload()
+            com.fenyx.jtv.player.WarmPlayer.preload(app, feed, displayChannels.value.firstOrNull { it.id == channelId }?.name.orEmpty(), sd)
+            kotlinx.coroutines.delay(com.fenyx.jtv.player.WarmPlayer.KEEP_MS)
+            com.fenyx.jtv.player.WarmPlayer.dropPreload()
         }
     }
     private suspend fun prefetchNow(channelId: String) {
         val auth = settingsManager.authDataFlow.first() ?: return
-        val id = variantsFor(channelId).firstOrNull { it.channel.id == channelId }?.channel?.id ?: channelId
-        runCatching { JioApiClient.prefetchStreamUrl(getApplication(), id, auth) }
+        runCatching { JioApiClient.prefetchStreamUrl(getApplication(), feedToPlay(channelId), auth) }
+    }
+
+    /** The feed the player will open for [channelId]: the user's audio language of a multi-language channel. */
+    private suspend fun feedToPlay(channelId: String): String {
+        val language = settingsManager.defaultLanguageFlow.first()
+        return variantsFor(channelId).firstOrNull { it.langCode == language }?.channel?.id ?: channelId
     }
     private var launchWarmDone = false
     fun warmLikelyChannels() {

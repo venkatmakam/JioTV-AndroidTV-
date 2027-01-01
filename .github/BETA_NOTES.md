@@ -1,17 +1,58 @@
-# JTV 2.0 beta 40
+# JTV 2.0 beta 46
 
-> **Latest release.** The 1.5.x app offers this as an update. Install `JTV-v2.0-beta.40.apk` over your current version, and your login and favourites are kept. Notes for earlier betas are in [BETA_NOTES.md](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/blob/main/.github/BETA_NOTES.md#earlier-betas).
+> **Latest release.** The 1.5.x app offers this as an update. Install `JTV-v2.0-beta.46.apk` over your current version, and your login and favourites are kept. Notes for earlier betas are in [BETA_NOTES.md](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/blob/main/.github/BETA_NOTES.md#earlier-betas).
 
-## New in beta 40
+## New in beta 46
+- **Black channels in your own playlists play.** Some Jio links in playlists, such as History TV18 HD, Nat Geo and Star Movies, stayed black because JTV sent extra details that Jio's server refuses. It no longer sends them.
+- **Playlist channels open faster.** While you rest on a channel, JTV gets it ready, as it already did for Jio channels. In our test History TV18 HD opened in about half a second. Links that carry a login are never opened early, because many providers allow only one viewer.
+- **More kinds of playlist links play.** SmoothStreaming (`.ism`) and RTSP links now work. If a link turns out to be a different format than its name says, JTV opens it again the right way.
+- **Less loading on screen.** The loading circle appears only when a channel needs longer than 0.7 seconds.
+
+These were tested on an Android TV emulator with a real playlist of about 1,500 channels. Some channels in public playlists have dead links or wrong keys, and those can't play.
+
+---
+
+## Earlier betas
+
+### Beta 45
+- **Playlist channels come back (#97).** When a playlist's server cuts the stream, JTV keeps trying for about 90 seconds with the last picture on screen. Before, it gave up after about 13 seconds.
+- **One stream per playlist (#97).** JTV no longer opens the next channel of the same playlist ahead. Some providers allow only one stream and cut the one you were watching.
+- **No more endless loading (playlists).** A channel whose link is dead now says so after a few seconds. Links without a file ending (.m3u8, .ts) are opened once instead of twice, which logins for one viewer refused.
+- **No more silent black screens (playlists).** Radio stations, locked channels and pictures your device can't show now say so on screen.
+- **More locked channels play (playlists).** Some streams don't say which key they need. If your playlist gives the key, they now play.
+- **Playlists stay separate.** When you choose one of your playlists, All channels, Favourites, Recent, HD, the player's list and the guide show only that playlist. Jio channels stay under JioTV.
+- **Guides inside playlists are found more often.** If your playlist names its guide, what's on now appears on Live TV, and the guide turns on by itself. If you had turned it off yourself, it stays off.
+
+### Beta 44
+- **Choose Stable or Beta (new).** Settings → About → **Stable or beta**. Stable is what you have now. Choose Beta to get new versions early, such as the coming 3.0 with its new look. Nobody moves to 3.0 beta without choosing it.
+- **9XM and the other 9X channels should stop buffering (#84).** Jio sends these from a slower place, so in high quality the video sometimes arrived too late. JTV now keeps more video ready for them, so they play about 36 seconds behind live, and it reconnects much sooner if the video runs out.
+- **Picture size per channel (#82).** Change it while watching (Options → **Aspect**) and it is kept for that channel only. Settings → **Picture size** is the usual size for all other channels.
+- **Channels start again when the internet is back.** If the internet drops while you watch, JTV says so and plays on by itself once it returns.
+- **Playlist channels reconnect (#97).** When a playlist's server ends the stream, JTV opens it again instead of stopping.
+- **Replays play in the language you chose.** Playlist channels that freeze also recover sooner, after about 6 seconds instead of 24.
+- **Fix:** "All channels" is listed only once.
+
+### Beta 43 (includes all beta 42 fixes)
+- **JiotvPlus(CNCVerse) for all channels with latency-based primary/backup.** Every channel from `sxcce.dpdns.org/jtv.m3u` is now included: matching channels share JioTV's exact channel number and STB number (even when JioTV is turned off) and automatically pick whichever source responds faster, keeping the other as backup. Channels not in JioTV also appear right on Home. Turn it off in Settings → Playlists → **JiotvPlus(CNCVerse)**.
+- **Server switcher in player Options.** While watching any channel that has both JioTV and CNCVerse sources, open **Options → Server** to switch between **Auto (fastest)**, **JioTV**, and **JiotvPlus(CNCVerse)** without leaving playback.
+- **Zee channels play again (#92).** Zee TV HD, Zee Cinema HD, &pictures HD, Zee Bangla, Zee Tamil, Zee Marathi and more showed "offline" because one of Jio's two streams for them is down. JTV now uses the other one.
+- **Channels start faster on TV.** While you rest on a channel, JTV gets it ready, so it opens in about half the time (0.6–0.8 seconds instead of 1.3–1.6, measured on an Android TV emulator). It follows Settings → **Fast channel switching**. On phones the gain is small.
+- **Automatic updates are now on by default** (Android 12 and newer). The first time, press **Download and install** in the usual pop-up and Android asks once. After that, new versions install by themselves when you leave JTV. To turn it off: Settings → About → **Automatic updates**. If you already turned it off yourself, it stays off.
+- **Programme guide for your own playlists (#82).** If a playlist names a guide, or it is an Xtream login, JTV shows what's on now and next on Home, in the player and on the Guide screen. Playlists you already added get theirs the next time they download. The guide is off by default: turn on Settings → **Programme guide** first.
+- **User-Agent for playlists (#87).** Some providers only answer certain players. Add or edit a playlist to fill in the new, optional **User-Agent** field.
+- **More playlists play.** JTV reads more of the ways playlists write their headers, cookies and licence keys.
+- **A quick answer when a channel is down (#92).** When Jio's own server fails, JTV says the channel is offline after about 4 seconds instead of 25.
+
+### Beta 41
+- **Automatic updates (#80).** Settings → About → **Automatic updates** (Android 12 and newer, off by default). JTV downloads new versions by itself and installs them when you leave the app, so a show is never cut off. Handy on a parent's TV. The first update asks once; after that, updates are silent.
+- **The Strip channel browser wraps around (#82).** Left on the first channel goes to the last, and Right on the last goes back to the first.
+
+### Beta 40
 - **Playlist channels keep playing (#71).** Many playlists put a code in each link that stops working after a few hours, so their channels stopped until you restarted the app. Now, when a playlist channel stops, JTV downloads that playlist again and plays on.
 - **Reload playlists (new).** Settings → Playlists → **Reload playlists** sets how often your playlists download again: every 12 hours (default), 6, 3, 1 hour or 30 minutes. It works while JTV stays open too.
 - **Star Sports Khel says its source is down (#65).** Jio's own stream for it shows a different channel (Aakash Aath). When the outside source is down, JTV now says so and offers **Next channel**, instead of playing the wrong channel.
 - **Search shows full numbers.** Four-digit channel numbers are no longer cut off, and playlist channels show their own number.
 - **Fixes:** Settings says "1 channel" instead of "1 channels".
-
----
-
-## Earlier betas
 
 ### Beta 39
 - **Voice search with the Jio remote works (#34).** On Jio set-top boxes the remote's mic goes through MicBridge. While a channel played, its search reached JTV and then vanished with no results. Now JTV opens Search with your words and the matching channels.

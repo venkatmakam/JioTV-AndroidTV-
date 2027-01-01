@@ -58,7 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Which second-level picker / dialog is open. */
-private enum class Sheet { None, Theme, DeviceType, AppLanguage, Accent, ChannelView, BrowserStyle, Multiscreen, StartWith, OpenOnStart, AutoStartPermission, AutoStartNoScreen, Quality, Language, PictureSize, Buffer, FastZap, NumberWait, RemoteProfile, RemoteReset, EpgUrl, PlaylistReload, PlaylistAdd, PlaylistWeb, Update, ConfirmSignOut, ConfirmChangeMethod }
+private enum class Sheet { None, Theme, DeviceType, AppLanguage, Accent, ChannelView, BrowserStyle, Multiscreen, StartWith, OpenOnStart, AutoStartPermission, AutoStartNoScreen, Quality, Language, PictureSize, Buffer, FastZap, BetaUpdates, NumberWait, RemoteProfile, RemoteReset, EpgUrl, PlaylistReload, PlaylistAdd, PlaylistWeb, Update, ConfirmSignOut, ConfirmChangeMethod }
 
 /**
  * Settings, v2 "Everyday": a plain two-level list. Section labels, then rows of *label + current
@@ -91,8 +91,10 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
     // Playlists: JioTV as a switchable source + the user's own playlists.
     val playlists by settingsManager.playlistsFlow.collectAsState(initial = emptyList())
     val jioEnabled by settingsManager.jioEnabledFlow.collectAsState(initial = true)
+    val cncVerseEnabled by settingsManager.cncVerseEnabledFlow.collectAsState(initial = true)
     val signedIn = settingsManager.authDataFlow.collectAsState(initial = null).value != null
     val playlistCounts by com.fenyx.jtv.data.CustomPlaylist.counts.collectAsState()
+    val playlistGuides by com.fenyx.jtv.data.CustomPlaylist.guides.collectAsState()
     val playlistsLoading by mainViewModel.playlistsLoading.collectAsState()
     var editingPlaylist by remember { mutableStateOf<com.fenyx.jtv.data.Playlist?>(null) }
     fun savePlaylist(p: com.fenyx.jtv.data.Playlist) = scope.launch {
@@ -145,6 +147,8 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
     val listState = rememberLazyListState()
     val showPip = !isTv && com.fenyx.jtv.ui.player.Pip.supported(context)
     val pipOnLeave by settingsManager.pipOnLeaveFlow.collectAsState(initial = true)
+    val autoUpdate by settingsManager.autoUpdateFlow.collectAsState(initial = false)
+    val betaUpdates by settingsManager.betaUpdatesFlow.collectAsState(initial = false)
 
     // LAN sync ("Devices")
     val syncDevices by com.fenyx.jtv.sync.LanSync.devices.collectAsState()
@@ -284,7 +288,8 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         add(SRow.Section(stringResource(R.string.settings_section_picture_sound)))
         add(SRow.Item("quality", stringResource(R.string.settings_quality), value = qualities.find { it.first == quality }?.second ?: qualities[0].second) { sheet = Sheet.Quality })
         val effectiveResizeMode = when (playerResizeMode) { 1 -> 3; 2 -> 4; else -> playerResizeMode }
-        add(SRow.Item("resize", stringResource(R.string.settings_picture_size), value = resizeModes.find { it.first == effectiveResizeMode }?.second ?: stringResource(R.string.settings_size_fit_short)) { sheet = Sheet.PictureSize })
+        add(SRow.Item("resize", stringResource(R.string.settings_picture_size), value = resizeModes.find { it.first == effectiveResizeMode }?.second ?: stringResource(R.string.settings_size_fit_short),
+            description = stringResource(R.string.settings_picture_size_desc)) { sheet = Sheet.PictureSize })
         add(SRow.Item("language", stringResource(R.string.settings_sound_language), value = languages.find { it.first == language }?.second ?: language,
             description = stringResource(R.string.settings_sound_language_desc)) { sheet = Sheet.Language })
         add(SRow.Item("buffer", stringResource(R.string.settings_buffer), value = bufferOptions.find { it.first == playbackBufferSec }?.second
@@ -342,7 +347,7 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
         }
 
         // 5. Programme guide
-        val showGuide = jioEnabled || playlists.isNotEmpty()
+        val showGuide = jioEnabled || playlists.isNotEmpty() || playlistGuides.isNotEmpty()
         if (showGuide) add(SRow.Section(stringResource(R.string.settings_section_guide)))
         if (showGuide) add(SRow.Item("epg", stringResource(R.string.settings_section_guide), value = onOff(epgMode),
             description = stringResource(R.string.settings_guide_desc)) { scope.launch { settingsManager.setEpgMode(!epgMode) } })
@@ -370,6 +375,13 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
             scope.launch {
                 if (!jioEnabled && !signedIn) settingsManager.setSetupMode(null)
                 settingsManager.setJioEnabled(!jioEnabled)
+            }
+        })
+        add(SRow.Item("cncverse", "JiotvPlus(CNCVerse)", value = onOff(cncVerseEnabled),
+            description = stringResource(R.string.playlist_kind_m3u) + " · sxcce.dpdns.org") {
+            scope.launch {
+                settingsManager.setCncVerseEnabled(!cncVerseEnabled)
+                mainViewModel.retry() // the list is loaded already: read it again with the new choice
             }
         })
         playlists.forEach { p ->
@@ -474,6 +486,21 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
             else -> null
         }) {
             if (updateAvailable) sheet = Sheet.Update else mainViewModel.checkForUpdates(manual = true)
+        })
+        // Not while an update downloads: that one belongs to the current choice.
+        add(SRow.Item("betaUpdates", stringResource(R.string.settings_beta), value = stringResource(if (betaUpdates) R.string.settings_beta_beta else R.string.settings_beta_stable),
+            description = stringResource(when {
+                betaUpdates -> R.string.settings_beta_on_desc
+                AppUpdateManager.betaByDefault(versionName) -> R.string.settings_beta_leaving_desc // Android can't go back to an older version
+                else -> R.string.settings_beta_off_desc
+            })) { if (!isDownloadingUpdate) sheet = Sheet.BetaUpdates })
+        if (com.fenyx.jtv.data.AutoUpdater.supported) add(SRow.Item("autoUpdate", stringResource(R.string.settings_auto_update), value = onOff(autoUpdate),
+            description = stringResource(R.string.settings_auto_update_desc)) {
+            val turnOn = !autoUpdate // read before saving: the state flips once it is saved
+            scope.launch {
+                settingsManager.setAutoUpdate(turnOn)
+                if (turnOn) mainViewModel.checkForUpdates(manual = false)
+            }
         })
     }.let { all ->
         if (!simple) all
@@ -775,6 +802,11 @@ fun SettingsScreen(modifier: Modifier = Modifier, mainViewModel: MainViewModel, 
             Sheet.Buffer -> PickerDialog(stringResource(R.string.settings_buffer), bufferOptions.map { it.first.toString() to it.second }, playbackBufferSec.toString(),
                 onSelect = { v -> scope.launch { settingsManager.setPlaybackBufferSec(v.toInt()) }; sheet = Sheet.None },
                 onDismiss = { sheet = Sheet.None })
+            Sheet.BetaUpdates -> PickerDialog(stringResource(R.string.settings_beta),
+                listOf("stable" to stringResource(R.string.settings_beta_stable_option), "beta" to stringResource(R.string.settings_beta_beta_option)),
+                if (betaUpdates) "beta" else "stable",
+                onSelect = { v -> mainViewModel.setBetaUpdates(v == "beta"); sheet = Sheet.None },
+                onDismiss = { sheet = Sheet.None })
             Sheet.FastZap -> PickerDialog(stringResource(R.string.settings_fast_zap), fastZapOptions, fastZapMode,
                 onSelect = { v -> scope.launch { settingsManager.setFastZapMode(v) }; sheet = Sheet.None },
                 onDismiss = { sheet = Sheet.None })
@@ -903,7 +935,7 @@ internal fun maskMobile(m: String): String = if (m.length < 8) m else m.take(2) 
 
 private val SIMPLE_ROWS = setOf(
     "uiMode", "theme", "appLanguage", "channelView", "start", "quality", "language", "resize",
-    "favSave", "favRestore", "number", "method", "refresh", "signout", "version", "update",
+    "favSave", "favRestore", "number", "method", "refresh", "signout", "version", "update", "betaUpdates", "autoUpdate",
     "jiotv", "plReload", "plAdd", "plWeb", // + every playlist row ("pl_<id>")
 )
 

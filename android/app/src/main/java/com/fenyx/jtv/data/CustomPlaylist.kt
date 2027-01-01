@@ -66,6 +66,10 @@ object CustomPlaylist {
     /** Sniffed stream type per channel number for links with no extension: 0 = HLS, 1 = DASH, 2 = let the player detect. */
     private val kinds = ConcurrentHashMap<Int, Int>()
 
+    /** Per playlist id: where its guide is ([PlaylistGuide]); only playlists that have one. */
+    private val _guides = MutableStateFlow<Map<String, PlaylistGuide.Source>>(emptyMap())
+    val guides: StateFlow<Map<String, PlaylistGuide.Source>> = _guides.asStateFlow()
+
     /** Per playlist id: channels loaded, or -1 when it could not be loaded (for Settings). */
     private val _counts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val counts: StateFlow<Map<String, Int>> = _counts.asStateFlow()
@@ -103,6 +107,7 @@ object CustomPlaylist {
                 f.delete()
             }
         }
+        PlaylistGuide.prune(context, keepIds)
         val loaded = coroutineScope {
             all.filter { it.enabled }.map { p -> async { p to loadOne(context, p, network, p.id in force, quick) } }.awaitAll()
         }
@@ -119,7 +124,11 @@ object CustomPlaylist {
         }
         val results = loaded.map { (p, l) -> p to l?.channels }
         byNumber.clear()
-        kinds.clear()
+        // Not on a retry's download: looking again would open a second stream on the login being retried.
+        if (!quick) kinds.clear()
+        _guides.value = loaded.mapNotNull { (p, l) ->
+            l?.guide?.takeIf { it.isNotEmpty() }?.let { p.id to PlaylistGuide.Source(p.id, it, p.userAgent) }
+        }.toMap()
         _counts.value = results.associate { (p, list) -> p.id to (list?.size ?: -1) }
         results.flatMap { (p, list) ->
             list.orEmpty().also { l -> l.forEach { byNumber[it.channelNumber] = it } }.map { toChannel(p, it) }
@@ -127,7 +136,13 @@ object CustomPlaylist {
     }
 
     /** A loaded playlist; [legacy] = old id -> new id when its saved ids still need moving ([Playlist.ids]). */
-    private class Loaded(val channels: List<ZeeChannel>, val legacy: Map<String, String>?)
+    private class Loaded(val channels: List<ZeeChannel>, val legacy: Map<String, String>?, val guide: List<String>)
+
+    /** For [PlaylistGuide]: channel [number]'s tvg-id and name, its playlist's guide, and all of that playlist's entries. */
+    internal fun guideEntry(number: Int): PlaylistGuide.Entry? = byNumber[number]?.let { PlaylistGuide.Entry(it.tvgId, it.name) }
+    internal fun guideSource(number: Int): PlaylistGuide.Source? = byNumber[number]?.group?.let(::playlistOfGroup)?.let { _guides.value[it] }
+    internal fun guideEntries(playlistId: String): Set<PlaylistGuide.Entry> =
+        byNumber.values.filter { playlistOfGroup(it.group) == playlistId }.mapTo(HashSet()) { PlaylistGuide.Entry(it.tvgId, it.name) }
 
     /** Null when the playlist could not be loaded at all. */
     private fun loadOne(context: Context, p: Playlist, network: Boolean, force: Boolean, quick: Boolean = false): Loaded? = try {
@@ -140,13 +155,14 @@ object CustomPlaylist {
             // Xtream: the panel's API first (what other players use; many panels switch get.php off), get.php as the fallback.
             // An unreachable Xtream host isn't asked twice (get.php would wait out a second timeout).
             val fetched = if (network && (force || stale)) {
-                try { (if (p.isXtream) xtreamLive(p, timeout) else null) ?: download(url, timeout) } catch (e: java.io.IOException) { null }
+                try { (if (p.isXtream) xtreamLive(p, timeout) else null) ?: download(url, timeout, p.userAgent) } catch (e: java.io.IOException) { null }
             } else null
             val text = (fetched?.also { file.writeTextAtomically(it) })
                 ?: file.takeIf { it.exists() }?.readText()
             text?.let { t ->
-                val entries = ZeeRepository.parseM3u(t, raw = true)
-                Loaded(numbered(p, entries), if (p.ids < Playlist.IDS_CURRENT) legacyIds(p, entries) else null)
+                val entries = ZeeRepository.parseM3u(t, raw = true, defaultUserAgent = p.userAgent)
+                Loaded(numbered(p, entries), if (p.ids < Playlist.IDS_CURRENT) legacyIds(p, entries) else null,
+                    PlaylistGuide.linksOf(t.substringBefore('\n')).ifEmpty { listOfNotNull(p.xtreamGuideUrl().ifEmpty { null }) })
             }
         }
     } catch (e: Exception) {
@@ -263,7 +279,7 @@ object CustomPlaylist {
         return live.mapIndexedNotNull { i, zc ->
             val n = numbers[i].takeIf { it >= 0 } ?: return@mapIndexedNotNull null
             zc.copy(
-                id = n.toString(), channelNumber = n,
+                id = n.toString(), channelNumber = n, tvgId = zc.id,
                 group = groupKey(p.id, zc.group.ifBlank { p.name }),
                 stbNumber = if (useChno) zc.stbNumber else i + 1,
                 epgId = zc.epgId.ifBlank { zc.id },
@@ -319,23 +335,24 @@ object CustomPlaylist {
         if (failed && overrideUrl.isNullOrBlank()) reloadAfterFailure(context, n)
         val zc = byNumber[n] ?: return null
         val targetUrl = overrideUrl?.takeIf { it.isNotBlank() }?.substringBefore('|') ?: zc.streamUrl
-        val headers = buildMap {
-            if (zc.userAgent.isNotEmpty()) put("User-Agent", zc.userAgent)
-            if (zc.referer.isNotEmpty()) put("Referer", zc.referer)
-            if (zc.origin.isNotEmpty()) put("Origin", zc.origin)
-            if (zc.cookie.isNotEmpty()) put("Cookie", zc.cookie)
-        }
+        val headers = streamHeaders(zc)
         val path = targetUrl.substringBefore('?').lowercase()
-        val kind = when {
-            path.endsWith(".mpd") -> 1
-            path.endsWith(".m3u8") -> 0
-            path.endsWith(".ts") || path.endsWith(".mp4") -> 2
-            zc.isMpd -> 1
-            // No extension (common in IPTV lists): look at the first bytes once.
-            else -> if (overrideUrl.isNullOrBlank()) {
-                kinds[n] ?: withContext(Dispatchers.IO) { sniff(targetUrl, headers) }.also { kinds[n] = it }
-            } else {
-                withContext(Dispatchers.IO) { sniff(targetUrl, headers) }
+        val kind = if (overrideUrl.isNullOrBlank()) {
+            if (failed && wrongType.remove(n)) withContext(Dispatchers.IO) { sniff(targetUrl, headers) }?.let { corrected[n] = it }
+            corrected[n] ?: linkKind(zc) ?: run {
+                // No extension (common in IPTV lists): look at the first bytes once.
+                // Not for a provider login's link: it may allow one viewer, and the look would be that viewer.
+                // Its first try lets the player detect; only if nothing played is it looked at.
+                kinds[n] ?: (if (failed || !isLoginLink(path)) withContext(Dispatchers.IO) { sniff(targetUrl, headers) } else null)
+                    ?.also { kinds[n] = it } ?: 2
+            }
+        } else {
+            when {
+                path.endsWith(".mpd") -> 1
+                path.endsWith(".m3u8") -> 0
+                path.endsWith(".ts") || path.endsWith(".mp4") -> 2
+                zc.isMpd -> 1
+                else -> withContext(Dispatchers.IO) { sniff(targetUrl, headers) } ?: 2
             }
         }
         val licHeaders = headers + licenseHeaders(zc.licenseKey)
@@ -343,14 +360,33 @@ object CustomPlaylist {
             if (l.startsWith(CLEARKEY_URL)) withContext(Dispatchers.IO) { clearKeyFromServer(l.removePrefix(CLEARKEY_URL), licHeaders) } else l
         }
         return StreamData(
-            streamUrl = targetUrl,
+            // RTSP over TCP first (`rtspt`): the usual UDP rarely gets through a home router, and waiting for it takes 8 s.
+            streamUrl = if (!failed && targetUrl.startsWith("rtsp://", true)) "rtspt" + targetUrl.drop(4) else targetUrl,
             licenseUrl = lic,
             isMpd = kind == 1,
             headers = headers,
             licenseHeaders = licHeaders,
             detectType = kind == 2,
+            mimeType = when {
+                kind == 3 -> "application/vnd.ms-sstr+xml"
+                corrected[n] == 2 -> "video/mp2t" // plain video behind a link named .m3u8 or .mpd: without this the name wins again
+                else -> null
+            },
         )
     }
+
+    /**
+     * The headers of entry [zc], for its manifest and segments. A cookie the playlist gives goes out whole;
+     * when the link also carries an Akamai token the cookie doesn't have, the token is added to it.
+     */
+    internal fun streamHeaders(zc: ZeeChannel): Map<String, String> = buildMap {
+        put("User-Agent", zc.userAgent)
+        put("Referer", zc.referer)
+        put("Origin", zc.origin)
+        val token = JioApiClient.extractHdneaToken(zc.streamUrl).substringBefore('&')
+        val own = zc.cookie.trim().trimEnd(';')
+        put("Cookie", if (own.isNotEmpty() && token.isNotEmpty() && "__hdnea__=" !in own) "$own; __hdnea__=$token" else own)
+    }.mapValues { (_, v) -> v.filter { it in ' '..'~' }.trim() }.filterValues { it.isNotEmpty() }
 
     /**
      * Channel [n] failed to play: many playlists (JioTV+ style, #71) carry links with a token that expires
@@ -368,21 +404,80 @@ object CustomPlaylist {
         load(context, network = true, force = setOf(id), quick = true)
     }
 
-    /** 0 = HLS, 1 = DASH, 2 = anything else (e.g. MPEG-TS) or unknown: the player detects it. */
-    private fun sniff(url: String, headers: Map<String, String>): Int = try {
+    /** [channelId]'s stream if it may be loaded before it is opened ([isPublicLink]), else null. Asks no server. */
+    suspend fun preloadData(context: Context, channelId: String): StreamData? {
+        val zc = channelId.toIntOrNull()?.let { byNumber[it] } ?: return null
+        if (!isPublicLink(zc.streamUrl) || license(zc).startsWith(CLEARKEY_URL)) return null
+        return streamData(context, channelId)
+    }
+
+    /**
+     * A plain HLS or DASH link, or one signed for everybody (Akamai), so opening it early costs nobody anything.
+     * Links with any sign of a login are left alone: many providers allow one viewer and cut the channel playing (#97).
+     */
+    internal fun isPublicLink(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('|')
+        if (!path.startsWith("http", true) || '@' in path || LOGIN_FILE.matches(path)) return false
+        if (!path.endsWith(".mpd", true) && !path.endsWith(".m3u8", true)) return false
+        return url.substringAfter('?', "").substringBefore('|').split('&').all { it.isEmpty() || it.substringBefore('=').lowercase() in SIGNATURES }
+    }
+    private val LOGIN_FILE = Regex("https?://[^/]+/(?:live/)?[^/]+/[^/]+/\\d+\\.\\w+", RegexOption.IGNORE_CASE)
+    private val SIGNATURES = setOf("__hdnea__", "hdnea", "hdnts", "hdntl")
+
+    /** Channel [n] plays: its type is right, so a later retry doesn't open its link an extra time to look. */
+    fun played(n: Int) { kinds.putIfAbsent(n, 2) }
+
+    /** Channel [n]'s link isn't the type it looks like: the next try looks at the stream itself and keeps to what it finds. */
+    fun wrongFormat(n: Int) {
+        // Not for a login's own .ts/.m3u8 link: it is what it says, and a look could be the one viewer it allows.
+        if (byNumber[n]?.let { !it.streamUrl.startsWith("http", true) || LOGIN_FILE.matches(it.streamUrl.substringBefore('?')) } != false) return
+        kinds.remove(n); corrected.remove(n); wrongType.add(n)
+    }
+    private val wrongType: MutableSet<Int> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+    private val corrected = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+
+    /** The stream type [zc]'s entry or link gives away (numbers as in [kindOf]); null = look at the stream. */
+    internal fun linkKind(zc: ZeeChannel): Int? {
+        val path = zc.streamUrl.substringBefore('?').lowercase()
+        return when {
+            zc.isMpd -> 1
+            path.endsWith(".m3u8") || zc.statedType == "hls" -> 0
+            zc.statedType == "ism" -> 3
+            isRtsp(path) || SMOOTH_LINK.matches(path) || path.endsWith(".ts") || path.endsWith(".mp4") -> 2 // the player detects these
+            else -> null
+        }
+    }
+
+    internal fun isRtsp(url: String): Boolean = url.startsWith("rtsp://", true) || url.startsWith("rtspt://", true)
+    private val SMOOTH_LINK = Regex(".*\\.isml?(/manifest)?", RegexOption.IGNORE_CASE)
+
+    /** An Xtream-style link, `…/user/password/123` or `…/live/user/password/123`. [url] without its query. */
+    internal fun isLoginLink(url: String): Boolean = LOGIN_LINK.matches(url)
+    private val LOGIN_LINK = Regex("https?://[^/]+/(?:live/)?[^/]+/[^/]+/\\d+", RegexOption.IGNORE_CASE)
+
+    /** What a stream's first characters say: 0 = HLS, 1 = DASH, 3 = SmoothStreaming, 2 = something else (e.g. MPEG-TS); null = no stream (nothing, or a web page). */
+    internal fun kindOf(start: String): Int? {
+        val head = start.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        return when {
+            head.isEmpty() || head.startsWith("<!doctype", true) || head.startsWith("<html", true) -> null
+            head.startsWith("#EXTM3U") -> 0
+            "SmoothStreamingMedia" in head.replace("\u0000", "") -> 3 // often UTF-16
+            head.startsWith("<MPD") || head.startsWith("<?xml") -> 1
+            else -> 2
+        }
+    }
+
+    /** [kindOf] the stream at [url], or null when it didn't answer: never remembered, or every later try would use the wrong type. */
+    private fun sniff(url: String, headers: Map<String, String>): Int? = try {
         val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
         Net.client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
-            val src = res.body?.source() ?: return 2
+            if (!res.isSuccessful) return null
+            val src = res.body?.source() ?: return null
             src.request(256)
-            val head = src.buffer.readUtf8(minOf(256L, src.buffer.size)).trimStart('﻿', ' ', '\n', '\r', '\t')
-            when {
-                head.startsWith("#EXTM3U") -> 0
-                head.startsWith("<MPD") || head.startsWith("<?xml") -> 1
-                else -> 2
-            }
+            kindOf(src.buffer.readUtf8(minOf(256L, src.buffer.size)))
         }
     } catch (e: Exception) {
-        2
+        null
     }
 
     /**
@@ -391,9 +486,9 @@ object CustomPlaylist {
      * and reading stops after [MAX_CHANNELS] live entries. The link is never logged (Xtream links hold
      * a password).
      */
-    private fun download(url: String, timeoutMs: Long): String? = try {
+    private fun download(url: String, timeoutMs: Long, userAgent: String): String? = try {
         val client = Net.client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()).execute().use { res ->
+        client.newCall(Request.Builder().url(url).header("User-Agent", userAgent.ifEmpty { "Mozilla/5.0" }).build()).execute().use { res ->
             if (!res.isSuccessful) { Log.w(TAG, "Playlist download failed: HTTP ${res.code}"); return null }
             val reader = res.body?.charStream()?.buffered() ?: return null
             keepLive(reader.lineSequence())
@@ -413,7 +508,7 @@ object CustomPlaylist {
         val q = "username=${java.net.URLEncoder.encode(p.user, "UTF-8")}&password=${java.net.URLEncoder.encode(p.pass, "UTF-8")}"
         val client = Net.client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         fun <T> api(action: String, read: (android.util.JsonReader) -> T): T? =
-            client.newCall(Request.Builder().url("$base/player_api.php?$q&action=$action").header("User-Agent", "Mozilla/5.0").build()).execute().use { res ->
+            client.newCall(Request.Builder().url("$base/player_api.php?$q&action=$action").header("User-Agent", p.userAgent.ifEmpty { "Mozilla/5.0" }).build()).execute().use { res ->
                 if (!res.isSuccessful) { Log.w(TAG, "Xtream $action: HTTP ${res.code}"); return@use null }
                 val r = android.util.JsonReader(res.body?.charStream() ?: return@use null)
                 // A refused login answers an object ({"user_info":{"auth":0}}), not a list.
@@ -467,7 +562,8 @@ object CustomPlaylist {
 
     /** The live entries of an M3U, as M3U text (null when none); see [download]. */
     internal fun keepLive(lines: Sequence<String>): String? {
-        val out = StringBuilder("#EXTM3U\n")
+        val out = StringBuilder()
+        var guide = emptyList<String>()
         val pending = ArrayList<String>()
         var kept = 0
         var read = 0L
@@ -476,7 +572,7 @@ object CustomPlaylist {
             if (read > MAX_CHARS) break
             val line = raw.trim()
             when {
-                line.startsWith("http://") || line.startsWith("https://") -> {
+                line.startsWith("http://") || line.startsWith("https://") || isRtsp(line) -> {
                     val path = line.substringBefore('?')
                     if (pending.any { it.startsWith("#EXTINF") } && "/movie/" !in path && "/series/" !in path) {
                         pending.forEach { out.append(it).append('\n') }
@@ -488,9 +584,16 @@ object CustomPlaylist {
                 // Tags may come before #EXTINF (#KODIPROP / #EXTVLCOPT first is common): they belong to
                 // this entry. Only an earlier #EXTINF that never got a link goes, with its tags.
                 line.startsWith("#EXTINF") -> { if (pending.any { it.startsWith("#EXTINF") }) pending.clear(); pending.add(line) }
-                line.startsWith("#") && !line.startsWith("#EXTM3U") -> pending.add(line)
+                // The first line names the playlist's guide (some lists put it on a line of its own below); the rest isn't needed.
+                line.trimStart('\uFEFF').startsWith("#EXTM3U", ignoreCase = true) -> if (guide.isEmpty()) guide = PlaylistGuide.linksOf(line)
+                line.startsWith("#") -> {
+                    if (kept == 0 && guide.isEmpty()) guide = PlaylistGuide.linksOf(line)
+                    pending.add(line)
+                }
             }
         }
-        return if (kept > 0) out.toString() else null
+        if (kept == 0) return null
+        val header = if (guide.isEmpty()) "#EXTM3U\n" else "#EXTM3U x-tvg-url=\"${guide.joinToString(",")}\"\n"
+        return out.insert(0, header).toString()
     }
 }

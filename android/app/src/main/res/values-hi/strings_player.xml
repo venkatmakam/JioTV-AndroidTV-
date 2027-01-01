@@ -12,6 +12,9 @@
     <string name="player_aspect_zoom">ज़ूम</string>
     <string name="player_aspect_4_3">4:3</string>
     <string name="player_aspect_16_9">16:9</string>
+    <string name="player_aspect_hint">सिर्फ़ इस चैनल के लिए सेव होता है। आम साइज़ सेटिंग्स में है।</string>
+    <string name="player_aspect_use_usual">आम साइज़ पर लौटें (%s)</string>
+    <string name="player_aspect_make_usual">इसे आम साइज़ बनाएँ</string>
     <string name="player_voice_low">थोड़ा</string>
     <string name="player_voice_medium">मध्यम</string>
     <string name="player_voice_high">ज़्यादा</string>
@@ -120,6 +123,11 @@
     <string name="player_err_all_refused_server">Jio, JTV सर्वर से कोई भी चैनल नहीं चला रहा। देखें कि Jio नंबर पर JioTV वाला प्लान चालू है, सर्वर बिना VPN के भारत के नेटवर्क पर है, या सर्वर पर Jio में फिर से लॉग इन करें।</string>
     <string name="player_err_source_down">इस चैनल का स्रोत अभी बंद है। Jio की अपनी स्ट्रीम पर कोई दूसरा चैनल आता है, इसलिए JTV उसे नहीं चलाएगा। स्रोत लौटते ही यह चैनल फिर चलेगा।</string>
     <string name="player_err_offline">यह चैनल अभी Jio पर बंद है।</string>
+    <string name="player_err_no_internet">इंटरनेट नहीं है। इंटरनेट आते ही चैनल फिर से शुरू हो जाएगा।</string>
+    <string name="player_sound_only">इस चैनल में सिर्फ़ आवाज़ है।</string>
+    <string name="player_no_picture_here">यह डिवाइस इस चैनल की तस्वीर नहीं दिखा सकता।</string>
+    <string name="player_locked">यह चैनल लॉक है और प्लेलिस्ट में इसकी चाबी नहीं है।</string>
+    <string name="player_err_link_gone">इस चैनल का लिंक अब काम नहीं करता।</string>
     <string name="player_err_did_not_load">यह चैनल नहीं चला।</string>
     <string name="player_open_settings">सेटिंग्स खोलें</string>
     <string name="player_go_live">लाइव देखें</string>

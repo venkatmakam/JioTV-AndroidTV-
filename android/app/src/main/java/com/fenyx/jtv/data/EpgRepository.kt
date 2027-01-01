@@ -45,7 +45,7 @@ data class EpgProgram(
     /** Show picture path from Jio's guide ("epgdata/….jpg") or a full XMLTV icon URL; see [posterUrl]. */
     val poster: String? = null,
 ) {
-    /** The show picture (always load with a small decode size). */
+    /** The show picture (16:9, served at 1920×1080: always load with a small decode size). */
     val posterUrl: String? get() = poster?.takeIf { it.isNotBlank() }?.let {
         if (it.startsWith("http://", true) || it.startsWith("https://", true)) it
         else "https://jiotvimages.cdn.jio.com/dare_images/shows/$it"

@@ -30,8 +30,11 @@ class SettingsManager(private val context: Context) {
         private val VOICE_BOOST = intPreferencesKey("voice_boost")          // 0=off,1=low,2=medium,3=high,4=max
         private val AUDIO_NORMALIZE = booleanPreferencesKey("audio_normalize")
         private val LAST_SELECTED_CATEGORY = stringPreferencesKey("last_selected_category")
+        private val HOME_SOURCE = stringPreferencesKey("home_source")
         private val LAST_UPDATE_CHECK = stringPreferencesKey("last_update_check_timestamp")
         private val PLAYER_RESIZE_MODE = intPreferencesKey("player_resize_mode")
+        // Channels that keep their own picture size (PictureSizes); the rest use PLAYER_RESIZE_MODE.
+        private val CHANNEL_PICTURE_SIZES = stringPreferencesKey("channel_picture_sizes")
         
         // Collapse per-language duplicate channels (e.g. "Star Sports 1 Hindi/Tamil/Telugu") into one.
         // _v2: switch grouping back on once for everyone (it was easy to turn off by a stray tap).
@@ -51,6 +54,8 @@ class SettingsManager(private val context: Context) {
         private val CUSTOM_PLAYLIST_URL = stringPreferencesKey("custom_playlist_url")
         // The user's own playlists (JSON list of Playlist). In the backup without passwords.
         private val PLAYLISTS = stringPreferencesKey("playlists")
+        // Set when the user explicitly toggles the built-in JiotvPlus(CNCVerse) source (on by default).
+        private val CNCVERSE_ENABLED = booleanPreferencesKey("cncverse_enabled")
         // JioTV as a source: off for people who skipped setup to use only their own playlists.
         private val JIO_ENABLED = booleanPreferencesKey("jio_enabled")
         private val FAVORITE_CHANNELS = stringPreferencesKey("favorite_channels")
@@ -194,6 +199,14 @@ class SettingsManager(private val context: Context) {
         preferences[AUDIO_NORMALIZE] ?: false
     }.distinctUntilChanged()
 
+    /** The source picked on Home: "" = JioTV, else a playlist's id; null = never picked. */
+    val homeSourceFlow: Flow<String?> = context.dataStore.data.map { it[HOME_SOURCE] }.distinctUntilChanged()
+
+    /** Turns the guide on, unless the user already chose on or off. */
+    suspend fun showGuideByDefault() { context.dataStore.edit { if (EPG_MODE !in it) it[EPG_MODE] = true } }
+
+    suspend fun setHomeSource(source: String) { context.dataStore.edit { it[HOME_SOURCE] = source } }
+
     val lastSelectedCategoryFlow: Flow<String?> = context.dataStore.data.map { preferences ->
         preferences[LAST_SELECTED_CATEGORY]
     }.distinctUntilChanged()
@@ -205,6 +218,18 @@ class SettingsManager(private val context: Context) {
     val playerResizeModeFlow: Flow<Int> = context.dataStore.data.map { preferences ->
         preferences[PLAYER_RESIZE_MODE] ?: 0 // Default: RESIZE_MODE_FIT
     }.distinctUntilChanged()
+
+    val pictureSizesFlow: Flow<PictureSizes> = context.dataStore.data.map { it[PLAYER_RESIZE_MODE] to it[CHANNEL_PICTURE_SIZES] }
+        .distinctUntilChanged().map { (usual, own) -> PictureSizes.decode(usual, own) }
+
+    suspend fun updatePictureSizes(change: (PictureSizes) -> PictureSizes) {
+        context.dataStore.edit { p ->
+            val old = PictureSizes.decode(p[PLAYER_RESIZE_MODE], p[CHANNEL_PICTURE_SIZES])
+            val new = change(old)
+            if (new.usual != old.usual) p[PLAYER_RESIZE_MODE] = new.usual
+            if (new.own.isEmpty()) p.remove(CHANNEL_PICTURE_SIZES) else p[CHANNEL_PICTURE_SIZES] = new.encodeOwn()
+        }
+    }
 
     // On by default: most users want one tile per channel and pick language in the player.
     val groupLanguageVariantsFlow: Flow<Boolean> = context.dataStore.data.map { preferences ->
@@ -241,6 +266,16 @@ class SettingsManager(private val context: Context) {
     val epgUrlFlow: Flow<String> = context.dataStore.data.map { preferences ->
         preferences[EPG_URL] ?: "https://avkb.short.gy/epg.xml.gz"
     }.distinctUntilChanged()
+
+    val cncVerseEnabledFlow: Flow<Boolean> = context.dataStore.data.map { p ->
+        p[CNCVERSE_ENABLED] ?: true
+    }.distinctUntilChanged()
+
+    suspend fun setCncVerseEnabled(enabled: Boolean) {
+        context.dataStore.edit { s ->
+            s[CNCVERSE_ENABLED] = enabled
+        }
+    }
 
     val playlistsFlow: Flow<List<Playlist>> = context.dataStore.data.map { p ->
         Playlist.listFromJson(p[PLAYLISTS]).ifEmpty {
@@ -630,6 +665,20 @@ class SettingsManager(private val context: Context) {
     // ── Remote buttons (INTERACTION.md §6) and picture-in-picture ──
     private val remoteKeysKey = stringPreferencesKey("remote_keys")
     private val pipKey = booleanPreferencesKey("pip_on_leave")
+    /** Settings → Automatic updates (#80). On by default; not in backups (it suits a device). */
+    private val autoUpdateKey = booleanPreferencesKey("auto_update")
+    val autoUpdateFlow: Flow<Boolean> = context.dataStore.data.map { it[autoUpdateKey] ?: false }.distinctUntilChanged()
+    suspend fun setAutoUpdate(enabled: Boolean) {
+        context.dataStore.edit { it[autoUpdateKey] = enabled }
+    }
+
+    /** Settings → Stable or beta: whether updates may be betas. Not in backups either. */
+    private val betaUpdatesKey = booleanPreferencesKey("beta_updates")
+    val betaUpdatesFlow: Flow<Boolean> = context.dataStore.data
+        .map { it[betaUpdatesKey] ?: AppUpdateManager.betaByDefault(AppUpdateManager.getCurrentVersionName(context)) }.distinctUntilChanged()
+    suspend fun setBetaUpdates(beta: Boolean) {
+        context.dataStore.edit { it[betaUpdatesKey] = beta }
+    }
 
     /** The custom remote-button map; absent (or unreadable) = the Standard profile = today's keys. */
     val remoteKeyMapFlow: Flow<RemoteKeyMap> = context.dataStore.data.map { p ->
@@ -658,7 +707,7 @@ class SettingsManager(private val context: Context) {
     private val backupStrings = listOf(
         DEFAULT_LANGUAGE, DEFAULT_QUALITY, LAST_SELECTED_CATEGORY, PLAYER_BROWSER_STYLE, EPG_URL,
         CATEGORY_ORDER, CATEGORY_HIDDEN, HIDDEN_CHANNEL_LANGUAGES, THEME_MODE, ACCENT, RECENT_CHANNELS,
-        LAST_CHANNEL_ID, LAST_CHANNEL_GROUP, remoteKeysKey, UI_MODE,
+        LAST_CHANNEL_ID, LAST_CHANNEL_GROUP, remoteKeysKey, UI_MODE, CHANNEL_PICTURE_SIZES,
     )
     private val backupBooleans = listOf(
         HARDWARE_DECODER, TUNNELING, AUDIO_NORMALIZE, GROUP_LANGUAGE_VARIANTS, HIDE_NOT_IN_PLAN, EPG_MODE, EPG_NOW_LINE,

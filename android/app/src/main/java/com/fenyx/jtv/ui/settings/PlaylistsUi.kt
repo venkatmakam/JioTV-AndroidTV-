@@ -75,6 +75,7 @@ internal fun PlaylistDialog(
     var pass by remember { mutableStateOf(initial?.pass.orEmpty()) }
     var format by remember { mutableStateOf(initial?.format ?: "ts") }
     var epgUrl by remember { mutableStateOf(initial?.epgUrl.orEmpty()) }
+    var userAgent by remember { mutableStateOf(initial?.userAgent.orEmpty()) }
     var problem by remember { mutableStateOf<Playlist.Problem?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     val first = remember { FocusRequester() }
@@ -88,6 +89,7 @@ internal fun PlaylistDialog(
         pass = if (kind == Playlist.XTREAM) pass else "",
         format = format, enabled = enabled,
         epgUrl = epgUrl.trim(),
+        userAgent = Playlist.cleanHeader(userAgent),
     )
 
     if (confirmRemove && onRemove != null) {
@@ -138,6 +140,7 @@ internal fun PlaylistDialog(
             color = c.t3,
             modifier = Modifier.padding(top = 4.dp),
         )
+        PlField(stringResource(R.string.playlist_user_agent), userAgent, { userAgent = it })
         problem?.let {
             Spacer(Modifier.height(10.dp))
             Text(stringResource(problemText(it)), style = textStyle(15.sp, FontWeight.SemiBold), color = c.error)

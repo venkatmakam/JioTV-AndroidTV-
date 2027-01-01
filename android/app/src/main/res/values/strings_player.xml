@@ -14,6 +14,9 @@
     <string name="player_aspect_zoom">Zoom</string>
     <string name="player_aspect_4_3">4:3</string>
     <string name="player_aspect_16_9">16:9</string>
+    <string name="player_aspect_hint">Saved for this channel only. The usual size is in Settings.</string>
+    <string name="player_aspect_use_usual">Go back to the usual size (%s)</string>
+    <string name="player_aspect_make_usual">Make this the usual size</string>
     <string name="player_voice_low">Low</string>
     <string name="player_voice_medium">Medium</string>
     <string name="player_voice_high">High</string>
@@ -129,6 +132,11 @@
     <string name="player_err_all_refused_server">Jio is refusing every channel from the JTV server. Check the Jio number has an active plan with JioTV, the server is on an Indian network without a VPN, or sign in to Jio again on the server.</string>
     <string name="player_err_source_down">This channel\'s source is down right now. Jio\'s own stream for it shows a different channel, so JTV won\'t play that. It comes back when the source does.</string>
     <string name="player_err_offline">This channel is offline at Jio right now.</string>
+    <string name="player_err_no_internet">No internet. The channel starts again when it\'s back.</string>
+    <string name="player_sound_only">This channel has sound only.</string>
+    <string name="player_no_picture_here">This device can\'t show this channel\'s picture.</string>
+    <string name="player_locked">This channel is locked, and its playlist has no key for it.</string>
+    <string name="player_err_link_gone">This channel\'s link no longer works.</string>
     <string name="player_err_did_not_load">This channel didn\'t load.</string>
     <string name="player_open_settings">Open settings</string>
     <string name="player_go_live">Go live</string>

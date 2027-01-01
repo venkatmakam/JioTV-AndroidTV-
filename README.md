@@ -46,17 +46,19 @@ JTV is built for whoever in the house just wants to watch TV: the remote does th
 
 ## 📥 Get started
 
-1. **Download** `JTV-v2.0-beta.40.apk` from [Releases → Latest](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/releases/latest).
+1. **Download** `JTV-v2.0-beta.46.apk` from [Releases → Latest](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/releases/latest).
 2. **Install it on your TV.**
    - Easiest: copy it to a USB stick and open it with a file manager such as **X-plore** or **File Commander** (allow "install unknown apps" for it when asked).
    - Or with ADB from a computer:
      ```bash
      adb connect <YOUR_TV_IP>:5555
-     adb install -r JTV-v2.0-beta.40.apk
+     adb install -r JTV-v2.0-beta.46.apk
      ```
 3. **Sign in** with your Jio number and the OTP, or with an access code from your own [JTV server](#%EF%B8%8F-your-own-server-optional).
 
-That's it. Updates come through the app itself (**Settings → Check for updates**). Every release is signed with the same key, so updating keeps your sign-in and favourites. Coming from the old 1.5 app? Install over it; your sign-in and favourites are kept.
+**The new 3.0 is coming as a beta.** To get it when it is out, choose **Settings → About → Stable or beta → Beta** (beta 44 and newer), or look for a pre-release on the [Releases page](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/releases). It installs over your current app and keeps your sign-in and favourites. Going back means uninstalling first, so make a backup in Settings before you switch.
+
+That's it. Updates come through the app itself (**Settings → Check for updates**). On Android 12 and newer, **Automatic updates** is on: after the first update, which asks once, JTV updates itself when you leave the app. You can turn it off in Settings → About. Every release is signed with the same key, so updating keeps your sign-in and favourites. Coming from the old 1.5 app? Install over it; your sign-in and favourites are kept.
 
 ---
 
@@ -241,7 +243,8 @@ Something else? [Open an issue](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/is
 
 ## 🤝 Contributing
 
-- **Bugs and ideas:** [open an issue](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/issues). Include your device and the JTV version (**Settings → App version**).
+- **Questions and ideas:** use [Discussions](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/discussions). Tell us [what JTV v3 should look like](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/discussions/99).
+- **Bugs:** [open an issue](https://github.com/F-e-n-y-x/JioTV-AndroidTV-/issues). Include your device and the JTV version (**Settings → App version**).
 - **Code:** pull requests go to `main`. For anything big, open an issue first so we can agree on the shape; small, focused PRs are reviewed fastest. The app ships in English and Hindi, so new text goes in string resources for both.
 - **What changed:** [.github/BETA_NOTES.md](.github/BETA_NOTES.md) for each beta, [CHANGELOG.md](CHANGELOG.md) for the 1.x versions.
 

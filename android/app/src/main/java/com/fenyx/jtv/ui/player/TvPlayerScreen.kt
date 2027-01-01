@@ -42,6 +42,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,12 +64,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.fenyx.jtv.data.Channel
+import com.fenyx.jtv.data.PictureSizes
 import com.fenyx.jtv.data.SettingsManager
 import com.fenyx.jtv.theme.FormFactor
 import com.fenyx.jtv.theme.Jtv
 import com.fenyx.jtv.theme.JtvDarkOnly
 import com.fenyx.jtv.theme.LocalJtvColors
 import com.fenyx.jtv.ui.main.MainViewModel
+import com.fenyx.jtv.ui.main.ofSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -98,6 +101,8 @@ fun TvPlayerScreen(
     onSettings: () -> Unit = {},
     variantsFor: (String) -> List<com.fenyx.jtv.data.ChannelLanguage.Variant> = { emptyList() },
     initialGroup: String? = null,
+    /** The only source whose channels are offered here ("" = JioTV, else a playlist's id); null = any. */
+    source: String? = null,
     modifier: Modifier = Modifier,
     /** Phone/tablet: drawn as the in-app mini player (bar / card). Overlays, keys and focus are off. */
     mini: Boolean = false,
@@ -143,9 +148,9 @@ fun TvPlayerScreen(
     fun resolveGroup(g: String?): List<Channel> = when {
         g == null -> channels
         g == initialGroup -> allChannelsByGroup[g] ?: channels
-        else -> allChannelsByGroup[g] ?: vm?.getChannelsByGroup(g) ?: emptyList()
+        else -> allChannelsByGroup[g] ?: vm?.getChannelsByGroup(g)?.ofSource(source) ?: emptyList()
     }
-    val currentChannels = remember(currentGroup, allChannelsByGroup, channels) { resolveGroup(currentGroup) }
+    val currentChannels = remember(currentGroup, allChannelsByGroup, channels, source) { resolveGroup(currentGroup) }
     // The list can change under the saved index (a favourite removed, a language hidden, a refresh):
     // stay on the channel being watched; the old index is kept only when that channel is gone.
     var playingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -178,6 +183,8 @@ fun TvPlayerScreen(
     var lastReplay by remember { mutableStateOf<SavedReplay?>(null) }
     // Confirm dialog delta when user presses CH+/CH-/Up/Down accidentally while watching a replay.
     var pendingZapDelta by remember { mutableStateOf<Int?>(null) }
+    // The same show on the language copy that plays: replays in the chosen language, as live does.
+    var replayFeed by remember { mutableStateOf<com.fenyx.jtv.data.CatchupRequest?>(null) }
     // ── end catch-up state ──
 
     // True when the user paused (quick menu "Pause" or the Play/Pause key).
@@ -240,7 +247,11 @@ fun TvPlayerScreen(
 
     var quality by remember { mutableStateOf("auto") }
     var language by remember { mutableStateOf("hi") }
-    var resizeMode by remember { mutableIntStateOf(0) }
+    // Picture size: the channel's own, else the usual one. [sizeId] is the channel whose stream is loaded
+    // (set when the old picture is cleared), so holding CH+/CH- never resizes the picture still on screen.
+    var pictureSizes by remember { mutableStateOf(PictureSizes()) }
+    var sizeId by remember { mutableStateOf(currentChannel?.id) }
+    val resizeMode = pictureSizes.sizeFor(sizeId)
 
     // Follow the user's Default Audio Language: for a collapsed family, auto-select the matching
     // language feed unless the user has manually overridden it for this channel. The feed actually
@@ -273,13 +284,11 @@ fun TvPlayerScreen(
     LaunchedEffect(Unit) {
         quality = settingsManager.defaultQualityFlow.first()
         language = settingsManager.defaultLanguageFlow.first()
-        resizeMode = settingsManager.playerResizeModeFlow.first()
+        pictureSizes = settingsManager.pictureSizesFlow.first()
         prefsLoaded = true
     }
     LaunchedEffect(Unit) {
-        settingsManager.playerResizeModeFlow.collect { mode ->
-            resizeMode = mode
-        }
+        settingsManager.pictureSizesFlow.collect { pictureSizes = it }
     }
 
     // Player state
@@ -305,12 +314,32 @@ fun TvPlayerScreen(
         var via = ""
         /** The outside (third-party) link played nothing this zap: retries stay on Jio's own (#60). */
         var outsideFailed = false
-        fun reset() { ready = false; gaveUp = false; via = ""; outsideFailed = false }
+        /** Times Jio's server failed (5xx) to give this zap's playlist. */
+        var serverErrors = 0
+        fun reset() { ready = false; gaveUp = false; via = ""; outsideFailed = false; serverErrors = 0 }
     } }
     // Bumped by Retry and by the return from the background: each starts a fresh zap deadline.
     var loadAttempt by remember { mutableIntStateOf(0) }
     val retryReset = remember { object { var job: kotlinx.coroutines.Job? = null } }
     var streamRefreshTrigger by remember { mutableIntStateOf(0) }
+    // #97: opening a playlist channel's link again after its server cut it off (reopenPlaylist below).
+    val reopen = remember { object {
+        var job: kotlinx.coroutines.Job? = null
+        /** When this spell of trouble began (elapsedRealtime). */
+        var sinceMs = 0L
+        /** The link was opened again and hasn't played yet. */
+        var opening = false
+        val waiting get() = job?.isActive == true
+        fun cancel() { job?.cancel(); job = null; opening = false }
+    } }
+    // The channel being opened again: its last picture stays up meanwhile, instead of a black screen.
+    var reopening by remember { mutableStateOf<Channel?>(null) }
+    // Why a playing channel has no picture (a radio station, or video this device can't decode); null = it has one.
+    var noPicture by remember { mutableStateOf<Int?>(null) }
+    // Has the stream now open shown a picture? One that never does is opened again, like a stuck one.
+    val picture = remember { object { var shown = false; var job: kotlinx.coroutines.Job? = null } }
+    // Manual source override for the currently playing channel ("auto", "jio", "cncverse").
+    var serverChoice by remember { mutableStateOf("auto") }
     // Bumping this re-attaches the audio effect (see the buffering watchdog + AudioEnhancer) to kick a
     // stalled AudioTrack alive without touching the stream.
     var audioKick by remember { mutableIntStateOf(0) }
@@ -341,24 +370,15 @@ fun TvPlayerScreen(
         Box(modifier.fillMaxSize().background(Color.Black))
         return
     }
-    val dialogueProcessor = remember(hardwareOnlyPref, tunnelingPref, bufferSecPref, fastZapPref) {
-        com.fenyx.jtv.player.DialogueAudioProcessor()
-    }
-
     // ExoPlayer is built using our custom factory to ensure Android TV optimizations. Keyed on the
     // settings that can only be applied at construction so changing any of them rebuilds the player;
     // the DisposableEffect below releases the previous instance when that happens.
     val builtPlayer = remember(hardwareOnlyPref, tunnelingPref, bufferSecPref, fastZapPref) {
-        com.fenyx.jtv.player.JioExoPlayerFactory.create(
-            context,
-            language,
-            tunneling = tunnelingOn,
-            hardwareOnly = hardwareOnly,
-            maxBufferSec = bufferSec,
-            dialogueProcessor = dialogueProcessor,
-            fastZap = com.fenyx.jtv.player.ZapPreloader.deviceAllows(context, fastZapMode),
-        )
+        // The one Home already built (with the channel the user rested on preloaded), else a new one.
+        com.fenyx.jtv.player.WarmPlayer.open(
+            context, com.fenyx.jtv.player.WarmPlayer.Config(tunnelingOn, hardwareOnly, bufferSec, fastZapMode), language)
     }
+    val dialogueProcessor = builtPlayer.dialogue
     val exoPlayer = builtPlayer.player
     // Fast channel switching: preloads the zap neighbours (null when off or the device can't afford it).
     val zapPreloader = builtPlayer.preloader
@@ -383,11 +403,11 @@ fun TvPlayerScreen(
 
     // Holds the freshest Akamai `__hdnea__` token. Read on the player's loader threads, written by the
     // refresh loop below, so it's an AtomicReference.
-    val tokenHolder = remember { java.util.concurrent.atomic.AtomicReference("") }
+    val tokenHolder = builtPlayer.token
     // Headers for the AES-128 key of the non-DRM HLS. The key lives on tv.media.jio.com and
     // authenticates like the Widevine license server (ssoToken/Accesstoken/crmid…), NOT like the CDN,
     // so sending the CDN stream headers there gets a 403 and the stream never decrypts.
-    val keyHeadersHolder = remember { java.util.concurrent.atomic.AtomicReference<Map<String, String>>(emptyMap()) }
+    val keyHeadersHolder = builtPlayer.keyHeaders
 
     // Reuse data source factories to avoid GC pressure on every channel switch. Manifests, segments
     // and AES keys go over the app's ONE OkHttp client (data/Net.kt): HTTP/2 to the CDN, pooled
@@ -398,10 +418,10 @@ fun TvPlayerScreen(
         OkHttpDataSource.Factory(com.fenyx.jtv.data.Net.client)
     }
     // The playing stream's freshest token on every request (see jioTokenDataSourceFactory).
-    val resolvingDataSourceFactory = remember {
+    val resolvingDataSourceFactory = remember(builtPlayer) {
         jioTokenDataSourceFactory(httpDataSourceFactory, { tokenHolder.get() }, { keyHeadersHolder.get() })
     }
-    val mediaSourceFactory = remember {
+    val mediaSourceFactory = remember(builtPlayer) {
         DefaultMediaSourceFactory(context)
             .setDataSourceFactory(resolvingDataSourceFactory)
             // Retry transient/expiry errors (incl. 403/404 from an expired token) instead of failing
@@ -414,35 +434,50 @@ fun TvPlayerScreen(
         // JioExoPlayerFactory — it lives on DefaultTrackSelector.Parameters.Builder, not on the base
         // TrackSelectionParameters.Builder that buildUpon() returns here. It persists across these
         // updates because buildUpon() carries the existing parameters forward.
-        val builder = exoPlayer.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguage(language)
-        // Tunneling is applied at construction (see remember key above), not here, because the base
-        // TrackSelectionParameters.Builder doesn't expose setTunnelingEnabled in Media3 1.4.
+        exoPlayer.applyTrackPrefs(quality, language)
+    }
 
-        // An explicit quality choice is a FLOOR as well as a ceiling. Previously these were max-only
-        // caps, so ABR was free to sit on Jio's ~80 kbps / 480p rendition even when the user had asked
-        // for 1080p — the "doesn't follow my quality setting, starts blurry and creeps up" complaint.
-        // Pinning min == max keeps the chosen tier locked. This can't black-screen: DefaultTrackSelector
-        // has exceedVideoConstraintsIfNecessary=true by default, so a channel whose top rendition is
-        // below the floor still falls back to its best available.
-        when (quality) {
-            // "low" is a deliberate data-saver / weak-link choice, so keep it a ceiling only and let
-            // ABR drop further if the network genuinely can't hold 480p.
-            "low" -> builder.setMaxVideoSize(854, 480)
-            "medium" -> builder.setMinVideoSize(1280, 720).setMaxVideoSize(1280, 720)
-            "high" -> builder.setMinVideoSize(1920, 1080).setMaxVideoSize(1920, 1080)
-            // "auto": no floor — ABR adapts freely, but it now *starts* high because the bandwidth
-            // meter is seeded optimistically in JioExoPlayerFactory instead of ramping from the floor.
-            else -> builder.setMaxVideoSize(1920, 1080)
+    /** #97: opens the playing playlist channel's link again, the way "Try again" does, or shows the error. */
+    fun reopenPlaylist(why: String, gone: Boolean = false) {
+        if (reopen.waiting || zap.gaveUp) return
+        val ch = playingRef.value ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (retryCount.intValue == 0) reopen.sinceMs = now
+        val wait = reopenWaitMs(retryCount.intValue, now - reopen.sinceMs, zap.ready, gone)
+        if (wait == null) {
+            android.util.Log.w("TvPlayer", "Playlist stream $why: giving up after ${retryCount.intValue} tries")
+            reopen.cancel()
+            reopening = null
+            exoPlayer.stop()
+            isBuffering = false
+            playbackError = PlayerError(if (zap.ready) R.string.player_err_picture_stopped else if (gone) R.string.player_err_link_gone else R.string.player_err_did_not_load, ErrorAction.Retry, ErrorAction.NextChannel)
+            return
         }
-
-        exoPlayer.trackSelectionParameters = builder.build()
+        retryCount.intValue++
+        android.util.Log.d("TvPlayer", "Playlist stream $why: opening it again in $wait ms (${retryCount.intValue})")
+        if (zap.ready) reopening = ch
+        isBuffering = true
+        reopen.job = scope.launch {
+            delay(wait)
+            if (playingRef.value != ch || playbackError != null) return@launch
+            reopen.opening = true
+            picture.shown = false
+            streamRefreshTrigger++
+        }
     }
 
     // Listen for errors (keyed on exoPlayer so a rebuilt player gets its own listener)
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (!tracks.isEmpty) noPicture = noPictureNote(
+                    video = tracks.containsType(androidx.media3.common.C.TRACK_TYPE_VIDEO),
+                    playable = tracks.isTypeSupported(androidx.media3.common.C.TRACK_TYPE_VIDEO),
+                    locked = tracks.groups.any { g ->
+                        g.type == androidx.media3.common.C.TRACK_TYPE_VIDEO &&
+                            (0 until g.length).any { g.getTrackSupport(it) == androidx.media3.common.C.FORMAT_UNSUPPORTED_DRM }
+                    },
+                )
                 val opts = mutableListOf<AudioOption>()
                 // Diagnostic: log EVERY audio track the loaded manifest exposes, including ones the
                 // device can't decode (adaptiveSupported/isSupported), so "missing language" reports can
@@ -489,28 +524,43 @@ fun TvPlayerScreen(
                 if (!w.isPlaceholder && !w.isLive && !vodItem && replayRef.value == null) vodItem = true
             }
             override fun onRenderedFirstFrame() {
+                picture.shown = true
                 zapT.log(android.os.SystemClock.elapsedRealtime())
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY && zapT.open && zapT.ready == 0L) zapT.ready = android.os.SystemClock.elapsedRealtime()
                 // Catch-up: the replayed programme is over -> "Watch next programme" / "Go live".
                 if (state == Player.STATE_ENDED && replayRef.value != null) replayEnded = true
-                // Schedule file finished: Jio now hands out the next programme's file.
-                if (state == Player.STATE_ENDED && vodItem) {
+                val playlistChannel = com.fenyx.jtv.data.CustomPlaylist.isCustom(playingRef.value?.channelNumber ?: 0)
+                if (state == Player.STATE_ENDED && replayRef.value == null && playlistChannel) {
+                    // #97: a playlist's server ended the stream.
+                    reopenPlaylist("ended")
+                } else if (state == Player.STATE_ENDED && vodItem) {
+                    // Schedule file finished: Jio now hands out the next programme's file.
                     android.util.Log.d("TvPlayer", "Schedule file ended: loading the next programme")
                     streamRefreshTrigger++
                 }
-                isBuffering = state == Player.STATE_BUFFERING
+                isBuffering = state == Player.STATE_BUFFERING || reopen.waiting
                 // Any non-READY state (incl. a stall) means this READY spell wasn't steady.
                 retryReset.job?.cancel()
                 if (state == Player.STATE_READY) {
                     zap.ready = true
+                    reopen.opening = false
+                    if (playlistChannel) playingRef.value?.let { ch ->
+                        com.fenyx.jtv.data.CustomPlaylist.played(ch.channelNumber)
+                        picture.job?.cancel()
+                        if (!picture.shown) picture.job = scope.launch {
+                            delay(NoPictureMs)
+                            if (!picture.shown && noPicture == null && playingRef.value == ch && exoPlayer.isPlaying && playbackError == null) reopenPlaylist("shows no picture")
+                        }
+                    }
                     // Playback recovered -> clear any error. Reset the recovery budget only after a minute
                     // of steady playback: resetting on every READY let a play-freeze-reload loop run forever
                     // without ever showing the error.
                     retryReset.job = scope.launch {
-                        delay(60_000)
+                        delay(steadyMs(playlistChannel))
                         retryCount.intValue = 0
+                        reopening = null
                     }
                     playbackError = null
                 }
@@ -523,6 +573,11 @@ fun TvPlayerScreen(
                     ts.reset()
                     exoPlayer.seekToDefaultPosition()
                     exoPlayer.prepare()
+                    return
+                }
+                if (replayRef.value == null && com.fenyx.jtv.data.CustomPlaylist.isCustom(playingRef.value?.channelNumber ?: 0)) {
+                    if (!zap.ready && isWrongFormat(error.errorCode)) playingRef.value?.let { com.fenyx.jtv.data.CustomPlaylist.wrongFormat(it.channelNumber) }
+                    reopenPlaylist("failed (${error.errorCodeName})", gone = linkGone(error))
                     return
                 }
                 // Token/cookie expiration (often 403 Forbidden) causes a black screen.
@@ -560,6 +615,25 @@ fun TvPlayerScreen(
             override fun onDrmKeysLoaded(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime) {
                 if (zapT.open && zapT.keys == 0L) zapT.keys = android.os.SystemClock.elapsedRealtime()
             }
+            // Jio's server is down for this channel (502 on its playlist): say so instead of ~25 s of spinner.
+            override fun onLoadError(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                error: java.io.IOException,
+                wasCanceled: Boolean,
+            ) {
+                val code = (error as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode ?: return
+                val manifest = mediaLoadData.dataType == C.DATA_TYPE_MANIFEST
+                if (wasCanceled || zap.ready || zap.gaveUp || replayRef.value != null || !manifest ||
+                    !com.fenyx.jtv.player.JioLoadErrorHandlingPolicy.isJioHost(loadEventInfo.uri.host)) return
+                if (!downAtJio(code, ++zap.serverErrors)) return
+                android.util.Log.w("TvPlayer", "Jio's server answers $code for this channel, giving up")
+                zap.gaveUp = true
+                exoPlayer.stop()
+                isBuffering = false
+                playbackError = PlayerError(R.string.player_err_offline, ErrorAction.Retry, ErrorAction.NextChannel)
+            }
         }
         exoPlayer.addAnalyticsListener(drmTiming)
         onDispose { exoPlayer.removeListener(listener); exoPlayer.removeAnalyticsListener(drmTiming) }
@@ -567,6 +641,11 @@ fun TvPlayerScreen(
 
     LaunchedEffect(playingChannel) {
         retryCount.intValue = 0 // Reset retries on intentional channel/language change
+        reopen.cancel()
+        reopening = null
+        noPicture = null
+        picture.shown = false
+        picture.job?.cancel()
         playbackError = null
     }
     // Per zap (a new channel, replay or Go live): declared before the load effect so it is reset first.
@@ -630,6 +709,7 @@ fun TvPlayerScreen(
             }
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
+            sizeId = currentChannel?.id
             zapPreloader?.dropHanded()
             // After stop/clear: their (synchronous) IDLE callback would clear it again.
             isBuffering = true
@@ -652,6 +732,7 @@ fun TvPlayerScreen(
             // Each request is capped (StreamFetchTimeoutMs): a hung request is a failed load, not a spinner.
             val result = if (cu != null && cu.catchupUrl.isNotBlank()) {
                 // Custom playlist M3U `catchup-source` replay: reuses the channel's headers & DRM license.
+                replayFeed = cu
                 fetchWithin(StreamFetchTimeoutMs) {
                     val sd = com.fenyx.jtv.data.CustomPlaylist.streamData(
                         context, chNumber, failed = retryCount.intValue > 0, overrideUrl = cu.catchupUrl,
@@ -659,22 +740,39 @@ fun TvPlayerScreen(
                     if (sd != null) Result.success(sd) else Result.failure(IllegalStateException("Catch-up stream unavailable"))
                 }
             } else if (cu != null) {
-                // The channel the guide entry belongs to (not a language sibling): its srno is for it.
-                fetchWithin(StreamFetchTimeoutMs) {
-                    com.fenyx.jtv.data.JioApiClient.getStreamUrl(context, cu.channelNumber.toString(), authData, catchup = cu.toParams())
+                // The language copy's own entry for the show (ids differ per copy); without one, the copy the guide showed.
+                val feed = kotlinx.coroutines.withTimeoutOrNull(5_000) { com.fenyx.jtv.data.Catchup.onSibling(context, cu, ch) } ?: cu
+                val got = fetchWithin(StreamFetchTimeoutMs) {
+                    com.fenyx.jtv.data.JioApiClient.getStreamUrl(context, feed.channelNumber.toString(), authData, catchup = feed.toParams())
+                }
+                if (got.isSuccess || feed == cu) { replayFeed = feed; got } else {
+                    replayFeed = cu
+                    fetchWithin(StreamFetchTimeoutMs) {
+                        com.fenyx.jtv.data.JioApiClient.getStreamUrl(context, cu.channelNumber.toString(), authData, catchup = cu.toParams())
+                    }
                 }
             } else {
                 val retrying = retryCount.intValue > 0
                 if (outsideLinkFailed(retrying, zap.via, zap.ready)) zap.outsideFailed = true
                 ownStream.only = retrying || zap.outsideFailed
                 val own = fetchWithin(StreamFetchTimeoutMs) {
-                    com.fenyx.jtv.data.JioApiClient.getStreamUrl(context, chNumber, authData, thirdParty = !ownStream.only, retrying = retrying)
+                    com.fenyx.jtv.data.JioApiClient.getStreamUrl(
+                        context, chNumber, authData,
+                        thirdParty = !ownStream.only,
+                        retrying = retrying,
+                        preferredSource = serverChoice.takeIf { it != "auto" },
+                    )
                 }
                 // Jio refuses it (not in the plan, e.g. Zee TV): back to the third-party stream, not an error.
                 // Also when the 15-minute memory sent it to Jio: forget it, so the fallback really asks the third party.
                 // Not when that outside link already failed this zap (Sony Aath, #60): Jio's answer ("not in
                 // your plan", "not provided") is then shown at once instead of cycling between the two.
-                if (own.isFailure && retryOutsideLink(com.fenyx.jtv.data.ZeeRepository.isZeeChannel(chNumber), zap.outsideFailed, ownStream.only) {
+                if (own.isFailure && retryOutsideLink(
+                        com.fenyx.jtv.data.ZeeRepository.isZeeChannel(chNumber) ||
+                            com.fenyx.jtv.data.ZeeRepository.hasCncVerseForChannel(chNumber),
+                        zap.outsideFailed,
+                        ownStream.only
+                    ) {
                         com.fenyx.jtv.data.JioApiClient.forgetOwnStream(chNumber)
                     }) {
                     ownStream.only = false
@@ -691,7 +789,9 @@ fun TvPlayerScreen(
                 zap.via = streamData.via
 
                 // Seed the token holder so the ResolvingDataSource and refresh loop have the current token.
-                tokenHolder.set(com.fenyx.jtv.data.JioApiClient.extractHdneaToken(finalUrl))
+                // A playlist channel with its own cookie keeps it whole (the token holder would replace it).
+                val ownCookie = com.fenyx.jtv.data.CustomPlaylist.isCustom(ch.channelNumber) && "Cookie" in streamData.headers
+                tokenHolder.set(if (ownCookie) "" else com.fenyx.jtv.data.JioApiClient.extractHdneaToken(finalUrl))
                 streamBase.set(finalUrl.substringBefore('?'))
                 vodItem = cu == null && isScheduleFileUrl(finalUrl)
                 replayEnded = false
@@ -712,23 +812,12 @@ fun TvPlayerScreen(
                 ts.reset()
                 ts.replay = cu != null
 
-                val mediaSource = if (isJwk) {
-                    val jwkJson = streamData.licenseUrl.removePrefix("jwk:")
-                    val drmCallback = androidx.media3.exoplayer.drm.LocalMediaDrmCallback(jwkJson.toByteArray(Charsets.UTF_8))
-                    val drmSessionManager = androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
-                        .setUuidAndExoMediaDrmProvider(androidx.media3.common.C.CLEARKEY_UUID, androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
-                        .build(drmCallback)
-                    DefaultMediaSourceFactory(context)
-                        .setDataSourceFactory(resolvingDataSourceFactory)
-                        .setDrmSessionManagerProvider { drmSessionManager }
-                        .setLoadErrorHandlingPolicy(com.fenyx.jtv.player.JioLoadErrorHandlingPolicy())
-                        .createMediaSource(mediaItemBuilder.build())
-                } else {
-                    // Fast channel switching: the neighbour preloaded from this very URL, if any.
-                    val preloaded = if (cu == null) zapPreloader?.take(chNumber, finalUrl) else null
-                    if (preloaded != null) zapT.via += "+preloaded"
-                    preloaded ?: mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
-                }
+                // Fast channel switching: the channel preloaded from this very URL, if any.
+                val preloaded = if (cu == null) zapPreloader?.take(chNumber, finalUrl) else null
+                if (preloaded != null) zapT.via += "+preloaded"
+                val mediaSource = preloaded
+                    ?: if (isJwk) clearKeySource(context, resolvingDataSourceFactory, streamData, mediaItemBuilder.build())
+                    else mediaSourceFactory.createMediaSource(mediaItemBuilder.build())
 
                 withContext(kotlinx.coroutines.Dispatchers.Main) {
                     // A track override belongs to one stream; a new stream picks by preferred language.
@@ -820,15 +909,20 @@ fun TvPlayerScreen(
     LaunchedEffect(isBuffering, playingChannel, streamRefreshTrigger, audioKick) {
         if (isBuffering && playingChannel != null && playbackError == null && !userPaused) {
             val started = zap.ready
-            delay(if (started) 6_000 else 12_000)
-            if (isBuffering && playbackError == null && !userPaused && !zap.gaveUp) {
+            delay(stuckAfterMs(started, reopen.opening))
+            if (isBuffering && playbackError == null && !userPaused && !zap.gaveUp && !reopen.waiting) {
                 when {
                     !started && retryCount.intValue >= 1 -> {} // left to the zap deadline
-                    started && kickCount.intValue < 3 -> {
+                    started && kickCount.intValue < 3 && !stallNeedsReload(
+                        com.fenyx.jtv.data.CustomPlaylist.isCustom(playingChannel?.channelNumber ?: 0) ||
+                            com.fenyx.jtv.player.isPartnerStream(streamBase.get()),
+                        exoPlayer.totalBufferedDuration,
+                    ) -> {
                         kickCount.intValue++
                         android.util.Log.d("TvPlayer", "Buffering watchdog: audio kick ${kickCount.intValue}")
                         audioKick++
                     }
+                    started && com.fenyx.jtv.data.CustomPlaylist.isCustom(playingChannel?.channelNumber ?: 0) -> reopenPlaylist("stuck")
                     retryCount.intValue < 5 -> {
                         retryCount.intValue++
                         android.util.Log.d("TvPlayer", "Buffering watchdog: re-fetch ${retryCount.intValue}")
@@ -885,9 +979,9 @@ fun TvPlayerScreen(
             if (playbackError != null || exoPlayer.playbackState == Player.STATE_IDLE) continue
             val authData = settingsManager.authDataFlow.first() ?: continue
             val res = fetchWithin(StreamFetchTimeoutMs) {
-                if (cu != null) com.fenyx.jtv.data.JioApiClient.getStreamUrl(
-                    context, cu.channelNumber.toString(), authData, catchup = cu.toParams(), useCache = false
-                ) else com.fenyx.jtv.data.JioApiClient.getStreamUrl(
+                if (cu != null) (replayFeed ?: cu).let { com.fenyx.jtv.data.JioApiClient.getStreamUrl(
+                    context, it.channelNumber.toString(), authData, catchup = it.toParams(), useCache = false)
+                } else com.fenyx.jtv.data.JioApiClient.getStreamUrl(
                     context, ch.channelNumber.toString(), authData, useCache = false, thirdParty = !ownStream.only
                 )
             }
@@ -929,6 +1023,7 @@ fun TvPlayerScreen(
         // (list index, channel number the zap would ask for)
         val targets = com.fenyx.jtv.data.zapNeighbourIndices(currentIndex, list.size)
             .mapNotNull { i -> list.getOrNull(i)?.let { i to it } }
+            .filter { (_, ch) -> mayOpenNeighbour(playing.source, ch.source, public = com.fenyx.jtv.data.CustomPlaylist.preloadData(context, ch.id) != null) }
             .map { (i, ch) -> i to (variantsFor(ch.id).firstOrNull { it.langCode == language }?.channel ?: ch) }
             .map { (i, ch) -> Triple(i, ch.channelNumber.toString(), ch.name) }
             .filter { it.second != playing.channelNumber.toString() }
@@ -950,29 +1045,16 @@ fun TvPlayerScreen(
             }
             pre?.setPlaying(currentIndex)
             for ((index, id, name) in targets) {
-                val auth = settingsManager.authDataFlow.first() ?: return@LaunchedEffect
-                val ok = com.fenyx.jtv.data.JioApiClient.prefetchStreamUrl(context, id, auth)
+                val own = com.fenyx.jtv.data.CustomPlaylist.isCustom(id)
+                val ownData = if (own) com.fenyx.jtv.data.CustomPlaylist.preloadData(context, id) else null
+                val auth = settingsManager.authDataFlow.first() ?: if (own) null else return@LaunchedEffect
+                val ok = if (own || auth == null) ownData != null else com.fenyx.jtv.data.JioApiClient.prefetchStreamUrl(context, id, auth)
                 android.util.Log.d("TvPlayer", "Prefetch $id: ${if (ok) "cached" else "skipped"}")
                 if (!ok || !preloadNow || pre == null) continue
-                val sd = com.fenyx.jtv.data.JioApiClient.peekPrefetched(id, auth) ?: continue
+                val sd = ownData ?: auth?.let { com.fenyx.jtv.data.JioApiClient.peekPrefetched(id, it) } ?: continue
                 if (!com.fenyx.jtv.data.FastZap.canPreload(sd)) continue
                 pre.preload(id, sd.streamUrl, index, currentIndex, exoPlayer) { handedOver ->
-                    // Its own token and AES-key headers until a zap plays it, then the live holders
-                    // (which the zap has just filled with this same stream's values).
-                    val ownToken = com.fenyx.jtv.data.JioApiClient.extractHdneaToken(sd.streamUrl)
-                    val ownKeyHeaders: Map<String, String> = if (sd.isMpd) emptyMap() else sd.licenseHeaders
-                    val dataSource = jioTokenDataSourceFactory(
-                        OkHttpDataSource.Factory(com.fenyx.jtv.data.Net.client).setDefaultRequestProperties(sd.headers),
-                        { if (handedOver.get()) tokenHolder.get() else ownToken },
-                        { if (handedOver.get()) keyHeadersHolder.get() else ownKeyHeaders },
-                    )
-                    DefaultMediaSourceFactory(context)
-                        .setDataSourceFactory(dataSource)
-                        .setLoadErrorHandlingPolicy(com.fenyx.jtv.player.JioLoadErrorHandlingPolicy())
-                        .createMediaSource(
-                            jioMediaItemBuilder(sd, androidx.media3.common.MediaMetadata.Builder().setTitle(name).build())
-                                .setMediaId(id).build()
-                        )
+                    preloadSource(context, id, name, sd, handedOver, tokenHolder, keyHeadersHolder)
                 }
             }
             pre?.prune(if (preloadNow) targets.map { it.second }.toSet() else emptySet(), exoPlayer.currentMediaItem)
@@ -985,6 +1067,8 @@ fun TvPlayerScreen(
     // Keyed on each load (streamRefreshTrigger) so every new file gets its own start seek + end timer.
     LaunchedEffect(vodItem, playingChannel, streamRefreshTrigger) {
         if (!vodItem) return@LaunchedEffect
+        // Only Jio's: a file in an own playlist isn't cut to that playlist's guide.
+        if (playingChannel?.let { com.fenyx.jtv.data.CustomPlaylist.isCustom(it.channelNumber) } == true) return@LaunchedEffect
         val ids = listOfNotNull(playingChannel?.id, currentChannel?.id).distinct()
         if (ids.isEmpty() || vm == null) return@LaunchedEffect
         ids.forEach { vm.fetchNativeEpgIfMissing(it) }
@@ -1038,6 +1122,7 @@ fun TvPlayerScreen(
             exoPlayer.clearMediaItems()
             exoPlayer.release()
             builtPlayer.preloader?.release()
+            com.fenyx.jtv.player.WarmPlayer.closed(builtPlayer)
         }
     }
 
@@ -1084,6 +1169,9 @@ fun TvPlayerScreen(
                     if (needsReload) {
                         background.stopped = false
                         zap.gaveUp = false
+                        if (com.fenyx.jtv.data.CustomPlaylist.isCustom(playingRef.value?.channelNumber ?: 0)) {
+                            reopen.cancel()
+                        }
                         retryCount.intValue = 0
                         playbackError = null
                         isBuffering = true
@@ -1211,12 +1299,7 @@ fun TvPlayerScreen(
     }
 
     val browseGroups = remember(groups, currentGroup) {
-        buildList {
-            if (MainViewModel.GROUP_FAVORITES in groups) add(MainViewModel.GROUP_FAVORITES)
-            add(MainViewModel.GROUP_ALL)
-            groups.forEach { if (it != MainViewModel.GROUP_FAVORITES && it != MainViewModel.GROUP_ALL) add(it) }
-            currentGroup?.let { if (it !in this) add(0, it) }
-        }
+        playerGroups(groups, currentGroup)
     }
 
     // Banner on every tune.
@@ -1380,12 +1463,31 @@ fun TvPlayerScreen(
 
     fun doRetry() {
         playbackError = null
+        reopen.cancel()
         retryCount.intValue = 0
-        zap.gaveUp = false
+        zap.gaveUp = false; zap.serverErrors = 0
         loadAttempt++ // a fresh zap deadline
         isBuffering = true
         streamRefreshTrigger++
     }
+
+    // The internet went away and is back: load the channel again by itself, whether it already shows an error or is
+    // still between two tries. A channel that kept playing from its buffer is left alone.
+    var internet by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        com.fenyx.jtv.player.internetUsable(context).collect { usable ->
+            val back = usable && !internet
+            internet = usable
+            if (!back || background.stopped) return@collect
+            val stuck = playbackError?.let { endsWithInternet(it.message) } ?: (isBuffering && retryCount.intValue > 0)
+            if (stuck) {
+                android.util.Log.d("TvPlayer", "Internet is back: loading the channel again")
+                doRetry()
+            }
+        }
+    }
+
+    val shownError = playbackError?.let { if (!internet && endsWithInternet(it.message)) it.copy(message = R.string.player_err_no_internet) else it }
 
     // MediaSession while the player is up: Google Assistant ("pause"), headset / Bluetooth media keys and
     // the Android TV "now playing" card. Media keys the player's own key handling consumes never reach it;
@@ -1598,9 +1700,23 @@ fun TvPlayerScreen(
             quality = value
             scope.launch { settingsManager.setDefaultQuality(value) }
         }
+        override fun pickServer(value: String) {
+            if (serverChoice == value) return
+            serverChoice = value
+            retryCount.intValue = 0
+            zap.reset()
+            playbackError = null
+            streamRefreshTrigger++
+        }
         override fun pickAspect(mode: Int) {
-            resizeMode = mode
-            scope.launch { settingsManager.setPlayerResizeMode(mode) }
+            val id = sizeId
+            val change: (PictureSizes) -> PictureSizes = when (mode) {
+                ASPECT_USE_USUAL -> { s -> s.reset(id) }
+                ASPECT_MAKE_USUAL -> { s -> s.makeUsual(id) }
+                else -> { s -> s.pick(id, mode) }
+            }
+            pictureSizes = change(pictureSizes)
+            scope.launch { settingsManager.updatePictureSizes(change) }
         }
         override fun pickVoice(level: Int) { scope.launch { settingsManager.setVoiceBoost(level) } }
         override fun toggleAutoVolume() { scope.launch { settingsManager.setAudioNormalize(!audioNormalize) } }
@@ -1771,11 +1887,13 @@ fun TvPlayerScreen(
     val originalSound = stringResource(R.string.player_original_sound)
     val soundNFormat = stringResource(R.string.player_sound_n)
     val appLanguage = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    val langChoices = remember(audioTracks, currentVariants, playingChannel, appLanguage) {
-        val pid = playingChannel?.id
+    val langChoices = remember(audioTracks, currentVariants, playingChannel, appLanguage, activeReplay, replayFeed) {
+        // In a replay: the copy that really plays, and only copies that keep replays.
+        val feedNo = if (activeReplay != null) (replayFeed ?: activeReplay).channelNumber else null
+        val pid = if (feedNo == null) playingChannel?.id else currentVariants.firstOrNull { it.channel.channelNumber == feedNo }?.channel?.id ?: playingChannel?.id
         buildLanguageChoices(
             tracks = audioTracks.mapIndexed { i, t -> StreamAudio(i, t.language, t.name, t.selected) },
-            variants = currentVariants,
+            variants = if (feedNo == null) currentVariants else currentVariants.filter { it.channel.isCatchup },
             playingId = pid,
             playingLang = currentVariants.firstOrNull { it.channel.id == pid }?.langCode,
             fallbackLabel = playingChannel?.language?.takeIf { it.isNotBlank() } ?: originalSound,
@@ -1784,6 +1902,25 @@ fun TvPlayerScreen(
             nameOf = { code -> languageName(code, appLanguage) },
         )
     }
+    val serverChoices = remember(currentChannel?.id, currentChannel?.channelNumber, replay) {
+        val ch = currentChannel
+        if (ch == null || replay != null || com.fenyx.jtv.data.CustomPlaylist.isCustom(ch.channelNumber)) {
+            emptyList()
+        } else {
+            val idStr = ch.channelNumber.toString()
+            val hasOutside = com.fenyx.jtv.data.ZeeRepository.isZeeChannel(idStr) ||
+                com.fenyx.jtv.data.ZeeRepository.hasCncVerseForChannel(idStr)
+            val isCncOnly = com.fenyx.jtv.data.ZeeRepository.isCncVerseExtra(ch.channelNumber)
+            if (hasOutside && !isCncOnly) {
+                listOf(
+                    "auto" to "Auto (fastest)",
+                    "jio" to "JioTV",
+                    "cncverse" to "JiotvPlus(CNCVerse)",
+                )
+            } else emptyList()
+        }
+    }
+    LaunchedEffect(currentChannel?.id) { serverChoice = "auto" }
     val model = OptionsModel(
         favourite = currentChannel?.id?.let { it in favoriteChannels } ?: false,
         langChoices = langChoices.options,
@@ -1791,8 +1928,12 @@ fun TvPlayerScreen(
         langLabel = langChoices.label,
         quality = quality,
         aspect = resizeMode,
+        usualAspect = pictureSizes.usual.takeIf { pictureSizes.hasOwn(sizeId) },
         voice = voiceBoost,
         autoVolume = audioNormalize,
+        serverChoices = serverChoices,
+        serverCurrent = serverChoice,
+        serverLabel = serverChoices.firstOrNull { it.first == serverChoice }?.second ?: "Auto (fastest)",
         sleep = sleepTimerMin,
         paused = userPaused,
         showRefresh = playerSetupMode == "server" || playerSetupMode == "jtv",
@@ -2178,7 +2319,9 @@ fun TvPlayerScreen(
             // The ONE video surface: always the first child, in every mode (full, portrait page, mini),
             // so it is never recreated; only its box changes (layout phase). Everything else draws over it.
             VideoSurface(exoPlayer, resizeMode, Modifier.videoBox(videoMode).pipSourceRect(activity, enabled = !isTv && !inPip), currentChannel,
-                keepScreenOn = !userPaused && playbackError == null && !replayEnded)
+                keepScreenOn = !userPaused && playbackError == null && !replayEnded,
+                keepPicture = reopening != null && reopening == playingChannel,
+                note = noPicture?.takeIf { !mini && !inPip && playbackError == null && !isBuffering }?.let { stringResource(it) })
 
             val name = currentChannel?.name
             val buffering = isBuffering && playbackError == null
@@ -2202,7 +2345,7 @@ fun TvPlayerScreen(
                     epg = epg,
                     paused = userPaused,
                     buffering = buffering,
-                    error = playbackError?.takeIf { !isBuffering }?.let { stringResource(it.message) },
+                    error = shownError?.takeIf { !isBuffering }?.let { stringResource(it.message) },
                     drag = miniDrag,
                     onExpand = onExpand,
                     onTogglePause = { setPaused(!userPaused) },
@@ -2230,7 +2373,7 @@ fun TvPlayerScreen(
                 else TouchOverlays(ui, overlayData, compact = isPhone, exitFullScreen = isPhone || isTablet)
             }
 
-            val err = playbackError
+            val err = shownError
             if (err != null && !isBuffering && !mini && !inPip) {
                 // Page players: over the picture, not the middle of the page (it used to cover the
                 // channel list on phones). Full screen: small, in the middle, clear of the channel card.
@@ -2305,7 +2448,7 @@ fun TvPlayerScreen(
 /** The video. Its own composable so overlay changes never recompose (or re-layout) the PlayerView. */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun VideoSurface(player: ExoPlayer, resizeMode: Int, modifier: Modifier, channel: Channel? = null, keepScreenOn: Boolean = true) {
+private fun VideoSurface(player: ExoPlayer, resizeMode: Int, modifier: Modifier, channel: Channel? = null, keepScreenOn: Boolean = true, keepPicture: Boolean = false, note: String? = null) {
     // Debuggable builds only: a "novideo" file in the app's external files dir replaces the picture with
     // a neutral placeholder, so UI screenshots for the README never contain channel video.
     val ctx0 = LocalContext.current
@@ -2350,6 +2493,7 @@ private fun VideoSurface(player: ExoPlayer, resizeMode: Int, modifier: Modifier,
                 playerViewRef = view
                 // Let the TV sleep / screensaver run on a user pause, an error or the replay-ended prompt.
                 view.keepScreenOn = keepScreenOn
+                view.setKeepContentOnPlayerReset(keepPicture)
                 if (!noVideo && view.player !== player) {
                     view.player = player
                 }
@@ -2375,6 +2519,7 @@ private fun VideoSurface(player: ExoPlayer, resizeMode: Int, modifier: Modifier,
                 modifier = Modifier.fillMaxSize().clipToBounds(),
             ) else androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().drawBehind { drawRect(androidx.compose.ui.graphics.Color(0xFF17171A)) })
         }
+        if (note != null) com.fenyx.jtv.ui.components.JText(note, 18.sp, color = androidx.compose.ui.graphics.Color(0xFFB8B8BD), maxLines = 3)
     }
 }
 
@@ -2500,6 +2645,85 @@ private fun android.content.Context.findActivity(): ComponentActivity? {
     return null
 }
 
+/** Saved quality and audio language as track-selection bounds; also used by [com.fenyx.jtv.player.WarmPlayer]. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun Player.applyTrackPrefs(quality: String, language: String) {
+    val builder = trackSelectionParameters.buildUpon()
+        .setPreferredAudioLanguage(language)
+    // Tunneling is applied at construction (see remember key above), not here, because the base
+    // TrackSelectionParameters.Builder doesn't expose setTunnelingEnabled in Media3 1.4.
+
+    // An explicit quality choice is a FLOOR as well as a ceiling. Previously these were max-only
+    // caps, so ABR was free to sit on Jio's ~80 kbps / 480p rendition even when the user had asked
+    // for 1080p — the "doesn't follow my quality setting, starts blurry and creeps up" complaint.
+    // Pinning min == max keeps the chosen tier locked. This can't black-screen: DefaultTrackSelector
+    // has exceedVideoConstraintsIfNecessary=true by default, so a channel whose top rendition is
+    // below the floor still falls back to its best available.
+    when (quality) {
+        // "low" is a deliberate data-saver / weak-link choice, so keep it a ceiling only and let
+        // ABR drop further if the network genuinely can't hold 480p.
+        "low" -> builder.setMaxVideoSize(854, 480)
+        "medium" -> builder.setMinVideoSize(1280, 720).setMaxVideoSize(1280, 720)
+        "high" -> builder.setMinVideoSize(1920, 1080).setMaxVideoSize(1920, 1080)
+        // "auto": no floor — ABR adapts freely, but it now *starts* high because the bandwidth
+        // meter is seeded optimistically in JioExoPlayerFactory instead of ramping from the floor.
+        else -> builder.setMaxVideoSize(1920, 1080)
+    }
+
+    trackSelectionParameters = builder.build()
+}
+
+/**
+ * The source to preload [id] from [sd]: its own token and AES-key headers until it is played
+ * ([handedOver]), then the live holders (just filled with this same stream's values).
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun preloadSource(
+    context: android.content.Context,
+    id: String,
+    name: String,
+    sd: com.fenyx.jtv.data.JioApiClient.StreamData,
+    handedOver: java.util.concurrent.atomic.AtomicBoolean,
+    token: java.util.concurrent.atomic.AtomicReference<String>,
+    keyHeaders: java.util.concurrent.atomic.AtomicReference<Map<String, String>>,
+): androidx.media3.exoplayer.source.MediaSource {
+    // As in the player: a playlist channel with its own cookie keeps it whole.
+    val ownCookie = com.fenyx.jtv.data.CustomPlaylist.isCustom(id) && "Cookie" in sd.headers
+    val ownToken = if (ownCookie) "" else com.fenyx.jtv.data.JioApiClient.extractHdneaToken(sd.streamUrl)
+    val ownKeyHeaders: Map<String, String> = if (sd.isMpd) emptyMap() else sd.licenseHeaders
+    val dataSource = jioTokenDataSourceFactory(
+        OkHttpDataSource.Factory(com.fenyx.jtv.data.Net.client).setDefaultRequestProperties(sd.headers),
+        { if (handedOver.get()) token.get() else ownToken },
+        { if (handedOver.get()) keyHeaders.get() else ownKeyHeaders },
+    )
+    val item = jioMediaItemBuilder(sd, androidx.media3.common.MediaMetadata.Builder().setTitle(name).build()).setMediaId(id).build()
+    if (sd.licenseUrl.startsWith("jwk:")) return clearKeySource(context, dataSource, sd, item)
+    return DefaultMediaSourceFactory(context)
+        .setDataSourceFactory(dataSource)
+        .setLoadErrorHandlingPolicy(com.fenyx.jtv.player.JioLoadErrorHandlingPolicy())
+        .createMediaSource(item)
+}
+
+/** The source for a stream whose keys we hold (`jwk:` licence). */
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun clearKeySource(
+    context: android.content.Context,
+    dataSource: androidx.media3.datasource.DataSource.Factory,
+    sd: com.fenyx.jtv.data.JioApiClient.StreamData,
+    item: MediaItem,
+): androidx.media3.exoplayer.source.MediaSource {
+    val jwk = sd.licenseUrl.removePrefix("jwk:")
+    val drm = androidx.media3.exoplayer.drm.DefaultDrmSessionManager.Builder()
+        .setUuidAndExoMediaDrmProvider(androidx.media3.common.C.CLEARKEY_UUID, androidx.media3.exoplayer.drm.FrameworkMediaDrm.DEFAULT_PROVIDER)
+        .build(androidx.media3.exoplayer.drm.LocalMediaDrmCallback(jwk.toByteArray(Charsets.UTF_8)))
+    val factory = if (sd.isMpd) androidx.media3.exoplayer.dash.DashMediaSource.Factory(dataSource)
+        .setManifestParser(com.fenyx.jtv.player.ClearKeyManifestParser(jwk))
+    else DefaultMediaSourceFactory(context).setDataSourceFactory(dataSource)
+    return factory.setDrmSessionManagerProvider { drm }
+        .setLoadErrorHandlingPolicy(com.fenyx.jtv.player.JioLoadErrorHandlingPolicy())
+        .createMediaSource(item)
+}
+
 /**
  * The [MediaItem] for a resolved stream: type, ~20 s live offset and the Widevine licence (ClearKey
  * `jwk:` licences are handled by the caller with their own DRM session manager).
@@ -2511,7 +2735,7 @@ internal fun jioMediaItemBuilder(
 ): MediaItem.Builder {
     val builder = MediaItem.Builder()
         .setUri(streamData.streamUrl)
-        .setMimeType(when {
+        .setMimeType(streamData.mimeType ?: when {
             streamData.isMpd -> MimeTypes.APPLICATION_MPD
             streamData.detectType -> null // own playlist (e.g. Xtream MPEG-TS): detect from the stream
             else -> MimeTypes.APPLICATION_M3U8
@@ -2521,7 +2745,7 @@ internal fun jioMediaItemBuilder(
         // buffer instead of starving the player and causing a rebuffer (the "loading").
         .setLiveConfiguration(
             MediaItem.LiveConfiguration.Builder()
-                .setTargetOffsetMs(20000)
+                .setTargetOffsetMs(com.fenyx.jtv.player.liveOffsetMs(streamData.streamUrl))
                 .build()
         )
     if (streamData.isMpd && streamData.licenseUrl.isNotEmpty() && !streamData.licenseUrl.startsWith("jwk:")) {

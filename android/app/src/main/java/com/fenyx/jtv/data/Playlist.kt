@@ -25,6 +25,11 @@ data class Playlist(
     val ids: Int = IDS_CURRENT,
     /** Optional XMLTV EPG guide link; blank falls back to the playlist domain + `/epg.xml.gz`. */
     val epgUrl: String = "",
+    /**
+     * Sent when the playlist is downloaded, and with its channels that don't name their own (#87);
+     * "" = JTV's usual ones. Some providers answer only certain players.
+     */
+    val userAgent: String = "",
 ) {
     val isXtream get() = kind == XTREAM
 
@@ -43,6 +48,10 @@ data class Playlist(
 
     /** The EPG link to download: the user's [epgUrl] if provided, else [defaultEpgUrl]. */
     fun resolvedEpgUrl(): String = epgUrl.trim().ifBlank { defaultEpgUrl() }
+
+    /** An Xtream login's own guide (XMLTV), or "" for an M3U link (its first line names one). */
+    fun xtreamGuideUrl(): String = if (!isXtream || sourceUrl().isEmpty()) ""
+        else "${normalizeServer(server)}/xmltv.php?username=${enc(user)}&password=${enc(pass)}"
 
     /** First channel number of this playlist's block (see [CustomPlaylist]). */
     val firstNumber get() = CustomPlaylist.FIRST + block * CustomPlaylist.BLOCK
@@ -83,6 +92,7 @@ data class Playlist(
         .put("server", server).put("user", user).put("pass", if (withPassword) pass else "")
         .put("format", format).put("enabled", enabled).put("block", block).put("ids", ids)
         .put("epgUrl", epgUrl)
+        .apply { if (userAgent.isNotEmpty()) put("ua", userAgent) }
 
     companion object {
         const val M3U = "m3u"
@@ -108,6 +118,7 @@ data class Playlist(
                 block = o.optInt("block", 0).coerceIn(0, MAX - 1),
                 ids = o.optInt("ids", 1),
                 epgUrl = o.optString("epgUrl"),
+                userAgent = cleanHeader(o.optString("ua")),
             )
         }
 
@@ -121,6 +132,9 @@ data class Playlist(
 
         /** The lowest number block no playlist in [list] uses, or null when all [MAX] are taken. */
         fun freeBlock(list: List<Playlist>): Int? = (0 until MAX).firstOrNull { b -> list.none { it.block == b } }
+
+        /** [s] as an HTTP header value: one line of printable ASCII (OkHttp refuses anything else, #87). */
+        fun cleanHeader(s: String): String = s.filter { it in ' '..'~' }.trim().take(300)
 
         fun newId(): String = java.util.UUID.randomUUID().toString().take(8)
 
